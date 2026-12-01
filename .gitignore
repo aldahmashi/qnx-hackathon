@@ -1,0 +1,26 @@
+# Build output
+build/
+*.o
+*.d
+
+# Local toolchain extras / downloaded libraries
+sysroot/
+third_party/downloads/
+
+# Python (host-side tools)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editors / OS
+.vscode/*
+!.vscode/tasks.json
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# Secrets and logs
+.env
+*.log
