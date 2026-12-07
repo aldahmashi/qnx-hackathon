@@ -192,7 +192,7 @@ Either of these:
 
 | Problem | Fix |
 |---|---|
-| `sudo` fails inside Claude Code's `!` prompt | Run sudo commands in a normal Ubuntu window |
+| `sudo` fails inside a non-interactive terminal prompt | Run sudo commands in a normal Ubuntu window |
 | `apt` install did nothing on the first try | Ubuntu's auto-updater was holding the lock. Wait a minute and run it again |
 | Commands fail with `PS C:\...>` errors | That's PowerShell. Type `wsl` first to switch into Ubuntu |
 | Forgot the Ubuntu password | PowerShell: `wsl -u root`, then `passwd <user>`, then `exit` |
