@@ -1,0 +1,7 @@
+./alertd                                                                         43393058
+./sensord                                                                        43393059
+./smrmd                                                                          43393057
+./superd                                                                         43380766
+./telemd                                                                         43388959
+./vehicled                                                                       43393056
+system/bin/io-sock                                                                  81931

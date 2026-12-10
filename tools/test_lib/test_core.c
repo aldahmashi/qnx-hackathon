@@ -1,0 +1,308 @@
+/*
+ * Host unit tests for libquakestop (plain gcc, no QNX).
+ *   make -C tools/test_lib
+ * Each test simulates the car at 10 ms ticks and checks the outcome.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "qs_lib.h"
+
+static int failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+struct run {
+    struct qs_route route;
+    struct qs_vehicle v;
+    struct qs_core core;
+    uint64_t now;
+};
+
+static void setup(struct run *r, uint32_t policy, float kmh, float gap_s)
+{
+    qs_route_straight(&r->route, 5000.0);
+    qs_vehicle_init(&r->v, 100.0, kmh / 3.6f, gap_s);
+    qs_core_init(&r->core, &r->route, policy);
+    r->now = 1000000;
+}
+
+static void tick(struct run *r, int n)
+{
+    for (int i = 0; i < n; i++) {
+        r->now += QS_TICK_MS;
+        struct qs_cmd cmd = qs_core_tick(&r->core, &r->v.car, r->now);
+        qs_vehicle_step(&r->v, &cmd, QS_TICK_MS / 1000.0f);
+    }
+}
+
+static struct qs_msg_alert alert(uint64_t now, float intensity, uint32_t s_after_ms)
+{
+    struct qs_msg_alert a = { .type = QS_MSG_ALERT, .event_id = 7, .recv_ms = now,
+                              .origin_ms = now, .magnitude = 6.8f,
+                              .pred_intensity = intensity,
+                              .s_arrival_abs_ms = now + s_after_ms };
+    return a;
+}
+
+static void test_warn_then_confirm_stops(void)
+{
+    printf("S1: warning + own strong shaking -> stop, follower safe\n");
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.0f);
+    struct qs_msg_alert a = alert(r.now, 5.0f, 10000);
+    qs_core_on_alert(&r.core, &a, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_WARN, "state %s, want WARN", qs_state_name(r.core.dec.state));
+    CHECK(r.v.car.hazards == 1, "hazards not on after one tick");
+
+    tick(&r, 300);   /* 3 s later, own sensor feels strong shaking */
+    struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU, .level = 2, .peak_g = 0.3f, .t_ms = r.now };
+    qs_core_on_shake(&r.core, &s, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING", qs_state_name(r.core.dec.state));
+
+    tick(&r, 3000);  /* 30 s */
+    CHECK(r.core.dec.state == QS_ST_HOLD || r.core.dec.state == QS_ST_LEAVE_READY,
+          "state %s, want HOLD", qs_state_name(r.core.dec.state));
+    CHECK(r.v.car.speed_mps < 0.1f, "speed %.2f, want 0", r.v.car.speed_mps);
+    CHECK(!r.v.rear_end, "rear-end collision (min gap %.1f m)", r.v.min_gap_m);
+    printf("  stopped at %.1f m, min follower gap %.1f m, final state %s\n",
+           r.v.car.pos_m, r.v.min_gap_m, qs_state_name(r.core.dec.state));
+}
+
+static void test_single_warning_no_full_stop_then_cancel(void)
+{
+    printf("S7: one unconfirmed warning -> WARN only, then cancel\n");
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.0f);
+    struct qs_msg_alert a = alert(r.now, 5.0f, 8000);
+    qs_core_on_alert(&r.core, &a, r.now);
+    tick(&r, 500);
+    CHECK(r.core.dec.state == QS_ST_WARN, "state %s, want WARN", qs_state_name(r.core.dec.state));
+    CHECK(r.v.car.speed_mps > QS_WARN_SPEED_MPS - 0.5f, "car stopped on a single warning");
+    tick(&r, 1000);  /* past ETA + margin */
+    CHECK(r.core.dec.state == QS_ST_NORMAL, "state %s, want NORMAL after cancel", qs_state_name(r.core.dec.state));
+}
+
+static void test_blind_zone(void)
+{
+    printf("S6: no warning, strong own shaking -> stop\n");
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 50.0f, 2.5f);
+    struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU, .level = 2, .peak_g = 0.6f, .t_ms = r.now };
+    qs_core_on_shake(&r.core, &s, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING", qs_state_name(r.core.dec.state));
+    tick(&r, 3000);
+    CHECK(r.v.car.speed_mps < 0.1f, "speed %.2f, want 0", r.v.car.speed_mps);
+}
+
+static void test_never_speeds_up(void)
+{
+    printf("R1: never speed up after a warning\n");
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 20.0f, 2.0f);   /* slower than WARN speed */
+    struct qs_msg_alert a = alert(r.now, 5.0f, 10000);
+    qs_core_on_alert(&r.core, &a, r.now);
+    float v0 = r.v.car.speed_mps, vmax = 0;
+    for (int i = 0; i < 500; i++) { tick(&r, 1); if (r.v.car.speed_mps > vmax) vmax = r.v.car.speed_mps; }
+    CHECK(vmax <= v0 + 0.01f, "speed rose from %.2f to %.2f", v0, vmax);
+}
+
+
+/* ---------------- Stop-place rules (R2-R7) ---------------- */
+
+static void setup_at(struct run *r, uint32_t policy, float kmh, float gap_s, double pos)
+{
+    /* caller has filled r->route */
+    qs_vehicle_init(&r->v, pos, kmh / 3.6f, gap_s);
+    qs_core_init(&r->core, &r->route, policy);
+    r->now = 1000000;
+}
+
+static void road_with(struct run *r, double len, double spot_every)
+{
+    memset(&r->route, 0, sizeof r->route);
+    strcpy(r->route.name, "test");
+    qs_route_add_segment(&r->route, 0, len, QS_SEG_ROAD);
+    for (double p = spot_every; p < len; p += spot_every) qs_route_add_spot(&r->route, p);
+}
+
+/* Warning + roadside confirmation = 2 of 3 votes -> STOPPING at once. */
+static void confirmed_warning(struct run *r, uint32_t eta_ms)
+{
+    struct qs_msg_alert a = alert(r->now, 5.5f, eta_ms);
+    qs_core_on_alert(&r->core, &a, r->now);
+    struct qs_msg_shake rs = { .type = QS_MSG_SHAKE, .source = QS_SRC_ROADSIDE, .level = 2,
+                               .peak_g = 0.2f, .t_ms = r->now };
+    qs_core_on_shake(&r->core, &rs, r->now);
+}
+
+/* Run until stopped (max 60 s); returns max speed seen. */
+static float run_to_stop(struct run *r)
+{
+    float vmax = 0;
+    for (int i = 0; i < 6000; i++) {
+        tick(r, 1);
+        if (r->v.car.speed_mps > vmax) vmax = r->v.car.speed_mps;
+        if (r->core.dec.state == QS_ST_HOLD) break;
+    }
+    return vmax;
+}
+
+static void report(const char *what, struct run *r)
+{
+    const struct qs_segment *z = qs_route_no_stop(&r->route, r->v.car.pos_m);
+    printf("  %s: plan '%s', stopped at %.1f m%s, min follower gap %.1f m\n", what,
+           qs_plan_name(r->core.plan), r->v.car.pos_m,
+           z ? " (IN A NO-STOP ZONE)" : "", r->v.min_gap_m);
+}
+
+static void test_s2_stop_before_bridge(void)
+{
+    printf("S2: bridge ahead, 8 s warning -> stop before it, outside the fall zone\n");
+    struct run r; road_with(&r, 5000, 100);           /* spots every 100 m */
+    qs_route_add_segment(&r.route, 480, 800, QS_SEG_BRIDGE);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 380);
+    confirmed_warning(&r, 8000);
+    float v0 = r.v.car.speed_mps, vmax = run_to_stop(&r);
+    report("QuakeStop", &r);
+    CHECK(r.core.dec.state == QS_ST_HOLD, "state %s, want HOLD", qs_state_name(r.core.dec.state));
+    CHECK(r.v.car.pos_m < 480 - QS_FALL_ZONE_M, "stopped at %.1f m, inside the fall zone (< %.0f wanted)",
+          r.v.car.pos_m, 480 - QS_FALL_ZONE_M);
+    CHECK(vmax <= v0 + 0.01f, "sped up");
+    CHECK(!r.v.rear_end, "rear-end collision");
+
+    /* Baseline: plain pull-over picks the next kerb spot, which is on the bridge. */
+    struct run b; road_with(&b, 5000, 100);
+    qs_route_add_segment(&b.route, 480, 800, QS_SEG_BRIDGE);
+    setup_at(&b, QS_POL_PULL_OVER, 60, 2.0f, 380);
+    confirmed_warning(&b, 8000);
+    run_to_stop(&b);
+    report("pull-over baseline", &b);
+    CHECK(qs_route_no_stop(&b.route, b.v.car.pos_m) != NULL,
+          "baseline expected to stop on the bridge (test route is wrong)");
+}
+
+static void test_s2b_warn_does_not_enter(void)
+{
+    printf("S2b: warning only (no confirmation) -> wait before the bridge, cross after cancel\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 500, 800, QS_SEG_BRIDGE);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 300);
+    struct qs_msg_alert a = alert(r.now, 5.0f, 15000);
+    qs_core_on_alert(&r.core, &a, r.now);
+    double maxpos_warn = 0;
+    for (int i = 0; i < 1900 && r.core.dec.state == QS_ST_WARN; i++) {
+        tick(&r, 1);
+        if (r.v.car.pos_m > maxpos_warn) maxpos_warn = r.v.car.pos_m;
+    }
+    printf("  furthest point while warned: %.1f m (fall zone starts at 470 m)\n", maxpos_warn);
+    CHECK(maxpos_warn < 470, "entered the fall zone while warned (%.1f m)", maxpos_warn);
+    tick(&r, 4000);                                    /* cancel -> drives on */
+    CHECK(r.v.car.pos_m > 800, "did not cross the bridge after cancel (%.1f m)", r.v.car.pos_m);
+}
+
+static void test_s3_drive_off_short_bridge(void)
+{
+    printf("S3: on a short bridge, enough time, no shaking -> drive off, stop after it\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 500, 700, QS_SEG_BRIDGE);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 650);
+    confirmed_warning(&r, 8000);
+    float v0 = r.v.car.speed_mps, vmax = run_to_stop(&r);
+    report("QuakeStop", &r);
+    CHECK(r.core.plan == QS_PLAN_DRIVE_OFF_BRIDGE, "plan '%s'", qs_plan_name(r.core.plan));
+    CHECK(r.v.car.pos_m >= 700 + QS_FALL_ZONE_M, "stopped at %.1f m, not past the fall zone", r.v.car.pos_m);
+    CHECK(vmax <= v0 + 0.01f, "sped up (%.2f > %.2f)", vmax, v0);
+}
+
+static void test_s4_long_bridge_crawl(void)
+{
+    printf("S4: on a long bridge, 3 s warning -> crawl and stop in lane\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 500, 2500, QS_SEG_BRIDGE);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 1000);
+    confirmed_warning(&r, 3000);
+    run_to_stop(&r);
+    report("QuakeStop", &r);
+    CHECK(r.core.plan == QS_PLAN_CRAWL_IN_LANE, "plan '%s'", qs_plan_name(r.core.plan));
+    CHECK(r.v.car.pos_m < 1100, "rolled too far (%.1f m) instead of stopping", r.v.car.pos_m);
+    CHECK(!r.v.rear_end, "rear-end collision");
+
+    printf("S4b: driving off a bridge, then shaking starts -> crawl and stop in lane\n");
+    struct run q; road_with(&q, 5000, 50);
+    qs_route_add_segment(&q.route, 500, 900, QS_SEG_BRIDGE);
+    setup_at(&q, QS_POL_QUAKESTOP, 60, 2.0f, 700);
+    confirmed_warning(&q, 20000);
+    tick(&q, 1);
+    CHECK(q.core.plan == QS_PLAN_DRIVE_OFF_BRIDGE, "plan '%s', want drive off", qs_plan_name(q.core.plan));
+    tick(&q, 100);
+    struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU, .level = 2,
+                              .peak_g = 0.3f, .t_ms = q.now };
+    qs_core_on_shake(&q.core, &s, q.now);
+    run_to_stop(&q);
+    report("QuakeStop", &q);
+    CHECK(q.core.plan == QS_PLAN_CRAWL_IN_LANE, "plan '%s', want crawl", qs_plan_name(q.core.plan));
+    CHECK(q.v.car.pos_m < 900, "kept driving over the bridge during shaking (%.1f m)", q.v.car.pos_m);
+}
+
+static void test_s5_tunnel(void)
+{
+    printf("S5: inside a tunnel -> continue to the exit, stop 100 m past the mouth\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 500, 1500, QS_SEG_TUNNEL);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 800);
+    confirmed_warning(&r, 10000);
+    float vmax_late = 0;
+    for (int i = 0; i < 9000 && r.core.dec.state != QS_ST_HOLD; i++) {
+        tick(&r, 1);
+        if (i > 600 && r.v.car.pos_m < 1500 && r.v.car.speed_mps > vmax_late) vmax_late = r.v.car.speed_mps;
+    }
+    report("QuakeStop", &r);
+    CHECK(r.core.plan == QS_PLAN_TUNNEL_EXIT, "plan '%s'", qs_plan_name(r.core.plan));
+    CHECK(r.v.car.pos_m >= 1500 + QS_TUNNEL_MOUTH_M, "stopped at %.1f m, inside tunnel or mouth", r.v.car.pos_m);
+    CHECK(vmax_late <= QS_TUNNEL_MPS + 0.1f, "tunnel speed %.1f km/h > 40", vmax_late * 3.6f);
+}
+
+static void test_s8_junction(void)
+{
+    printf("S8: never stop within 30 m of a junction\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 395, 405, QS_SEG_JUNCTION);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 300);
+    confirmed_warning(&r, 10000);
+    run_to_stop(&r);
+    report("QuakeStop", &r);
+    CHECK(qs_route_no_stop(&r.route, r.v.car.pos_m) == NULL, "stopped in the junction zone");
+}
+
+static void test_route_file(void)
+{
+    printf("Route file: assets/maps/baybridge.route loads and has the expected structures\n");
+    static struct qs_route r;
+    CHECK(qs_route_load(&r, "../../assets/maps/baybridge.route") == 0, "load failed");
+    int bridges = 0, tunnels = 0;
+    for (int i = 0; i < r.nseg; i++) {
+        bridges += r.seg[i].type == QS_SEG_BRIDGE;
+        tunnels += r.seg[i].type == QS_SEG_TUNNEL;
+    }
+    printf("  '%s': %d segments (%d bridges, %d tunnel), %d spots, %.0f m\n",
+           r.name, r.nseg, bridges, tunnels, r.nspot, r.length_m);
+    CHECK(bridges == 2 && tunnels == 1, "structures wrong");
+    CHECK(qs_route_no_stop(&r, 2000) != NULL, "middle of West Span should be no-stop");
+    CHECK(qs_route_no_stop(&r, 4200) != NULL, "tunnel mouth should be no-stop");
+    CHECK(qs_route_no_stop(&r, 300) == NULL, "city street at 300 m should allow stopping");
+}
+
+int main(void)
+{
+    test_warn_then_confirm_stops();
+    test_single_warning_no_full_stop_then_cancel();
+    test_blind_zone();
+    test_never_speeds_up();
+    test_s2_stop_before_bridge();
+    test_s2b_warn_does_not_enter();
+    test_s3_drive_off_short_bridge();
+    test_s4_long_bridge_crawl();
+    test_s5_tunnel();
+    test_s8_junction();
+    test_route_file();
+    printf(failures ? "\n%d FAILURE(S)\n" : "\nALL TESTS PASSED\n", failures);
+    return failures ? 1 : 0;
+}

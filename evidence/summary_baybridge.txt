@@ -1,0 +1,18 @@
+
+QuakeStop evidence campaign: 500 scenarios x 3 policies, route 'Bay Bridge corridor (approx.)', seed 20261210
+policy          stopped  bad place   bridge overpass   tunnel junction  rear-end   before S   max dec
+stop-in-lane     100.0%      88.4%    80.6%     1.2%     5.0%     1.6%      0.0%      36.6%    3.50
+pull-over        100.0%      88.0%    79.4%     1.0%     4.8%     2.8%      0.0%      24.0%    3.50
+QuakeStop        100.0%      79.2%    79.2%     0.0%     0.0%     0.0%      0.0%      30.2%    3.50
+(bad place = stopped on/under a bridge or overpass, in a tunnel or its mouth, or near a junction;
+ before S = at rest before strong shaking arrived; max dec in m/s^2)
+
+Stopped in a bad place, by where the car was when the warning came:
+car was                              runs   stop-in-lane    pull-over    QuakeStop
+on road, >150 m from a structure       55          23.6%        32.7%         0.0%
+on road, <150 m before a structure     39          79.5%        76.9%        46.2%
+on a bridge                           396          98.2%        96.7%        95.5%
+in a tunnel / under an overpass        10          90.0%        90.0%         0.0%
+On a bridge, QuakeStop drove off and stopped clear in 18 of 396 runs (R3); the rest
+had too little time or felt shaking, so it crawled and stopped in lane as the rule says.
+simulated 1500 runs in 0.05 s (29103 runs/s, 1164139x faster than real time)

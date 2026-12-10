@@ -1,0 +1,184 @@
+# SYNTHETIC city route for the evidence campaign (not a real road).
+# Typical urban robotaxi street: a junction every 250 m, three overpasses,
+# a short bridge, a viaduct and an underpass tunnel. Lengths are illustrative.
+name Synthetic city route
+seg 0 8000 road      # city arterial
+seg 250 270 junction  # signalised junction
+seg 500 520 junction  # signalised junction
+seg 750 770 junction  # signalised junction
+seg 1000 1020 junction  # signalised junction
+seg 1200 1230 overpass  # rail overpass
+seg 1250 1270 junction  # signalised junction
+seg 1500 1520 junction  # signalised junction
+seg 1750 1770 junction  # signalised junction
+seg 2000 2020 junction  # signalised junction
+seg 2010 2160 bridge    # short river bridge
+seg 2250 2270 junction  # signalised junction
+seg 2500 2520 junction  # signalised junction
+seg 2750 2770 junction  # signalised junction
+seg 3000 3020 junction  # signalised junction
+seg 3100 3130 overpass  # freeway overpass
+seg 3250 3270 junction  # signalised junction
+seg 3500 3520 junction  # signalised junction
+seg 3750 3770 junction  # signalised junction
+seg 4000 4020 junction  # signalised junction
+seg 4250 4270 junction  # signalised junction
+seg 4410 4700 bridge    # viaduct
+seg 4500 4520 junction  # signalised junction
+seg 4750 4770 junction  # signalised junction
+seg 5000 5020 junction  # signalised junction
+seg 5250 5270 junction  # signalised junction
+seg 5500 5520 junction  # signalised junction
+seg 5600 5630 overpass  # sign gantry / overpass
+seg 5750 5770 junction  # signalised junction
+seg 6000 6020 junction  # signalised junction
+seg 6250 6270 junction  # signalised junction
+seg 6500 6520 junction  # signalised junction
+seg 6510 6900 tunnel    # urban underpass tunnel
+seg 6750 6770 junction  # signalised junction
+seg 7000 7020 junction  # signalised junction
+seg 7250 7270 junction  # signalised junction
+seg 7500 7520 junction  # signalised junction
+seg 7750 7770 junction  # signalised junction
+# kerb-side stop spots every 50 m (the planner removes the ones in no-stop zones)
+spot 50
+spot 100
+spot 150
+spot 200
+spot 250
+spot 300
+spot 350
+spot 400
+spot 450
+spot 500
+spot 550
+spot 600
+spot 650
+spot 700
+spot 750
+spot 800
+spot 850
+spot 900
+spot 950
+spot 1000
+spot 1050
+spot 1100
+spot 1150
+spot 1250
+spot 1300
+spot 1350
+spot 1400
+spot 1450
+spot 1500
+spot 1550
+spot 1600
+spot 1650
+spot 1700
+spot 1750
+spot 1800
+spot 1850
+spot 1900
+spot 1950
+spot 2000
+spot 2200
+spot 2250
+spot 2300
+spot 2350
+spot 2400
+spot 2450
+spot 2500
+spot 2550
+spot 2600
+spot 2650
+spot 2700
+spot 2750
+spot 2800
+spot 2850
+spot 2900
+spot 2950
+spot 3000
+spot 3050
+spot 3150
+spot 3200
+spot 3250
+spot 3300
+spot 3350
+spot 3400
+spot 3450
+spot 3500
+spot 3550
+spot 3600
+spot 3650
+spot 3700
+spot 3750
+spot 3800
+spot 3850
+spot 3900
+spot 3950
+spot 4000
+spot 4050
+spot 4100
+spot 4150
+spot 4200
+spot 4250
+spot 4300
+spot 4350
+spot 4400
+spot 4700
+spot 4750
+spot 4800
+spot 4850
+spot 4900
+spot 4950
+spot 5000
+spot 5050
+spot 5100
+spot 5150
+spot 5200
+spot 5250
+spot 5300
+spot 5350
+spot 5400
+spot 5450
+spot 5500
+spot 5550
+spot 5650
+spot 5700
+spot 5750
+spot 5800
+spot 5850
+spot 5900
+spot 5950
+spot 6000
+spot 6050
+spot 6100
+spot 6150
+spot 6200
+spot 6250
+spot 6300
+spot 6350
+spot 6400
+spot 6450
+spot 6500
+spot 6900
+spot 6950
+spot 7000
+spot 7050
+spot 7100
+spot 7150
+spot 7200
+spot 7250
+spot 7300
+spot 7350
+spot 7400
+spot 7450
+spot 7500
+spot 7550
+spot 7600
+spot 7650
+spot 7700
+spot 7750
+spot 7800
+spot 7850
+spot 7900
+spot 7950

@@ -1,0 +1,7 @@
+Warning path through QNX message passing (kernel trace, t = 0: alertd sends the warning to smrmd)
+    -46.0 us  cpu 0  io-sock -> alertd: UDP packet delivered (the network stack is a QNX server too)
+      0.0 us  cpu 0  alertd -> smrmd: MsgSend(accepted warning)
+      1.1 us  cpu 0  smrmd receives it (MsgReceive returns)
+      8.9 us  cpu 0  smrmd -> vehicled: MsgSend(first command: hazards on, slow down)
+      9.9 us  cpu 0  vehicled receives the command
+=> network packet to driving command: 54.9 us

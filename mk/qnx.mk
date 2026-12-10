@@ -28,7 +28,9 @@ endif
 CC  := qcc -V$(VARIANT)
 CXX := q++ -V$(VARIANT)
 
-COMMON_FLAGS := -Wall -Wextra -O2 -g -MMD -MP -I$(ROOT)/include -I$(ROOT)/common
+COMMON_FLAGS := -Wall -Wextra -O2 -g -I$(ROOT)/include -I$(ROOT)/common
+# qcc ignores -MMD; pass it to the preprocessor so header edits trigger rebuilds.
+DEPFLAGS = -Wp,-MMD,$(@:.o=.d),-MT,$@,-MP
 CFLAGS   += -std=gnu11 $(COMMON_FLAGS)
 CXXFLAGS += -std=gnu++17 $(COMMON_FLAGS)
 
@@ -39,6 +41,16 @@ BIN    := $(BUILD)/bin/$(APP)
 SRCS_C   := $(wildcard *.c src/*.c)
 SRCS_CXX := $(wildcard *.cpp src/*.cpp)
 OBJS     := $(SRCS_C:%.c=$(OBJDIR)/%.o) $(SRCS_CXX:%.cpp=$(OBJDIR)/%.o)
+
+# USE_LIBQS := 1 (before the include) compiles the shared QuakeStop logic
+# from common/libquakestop/ into this app.
+ifeq ($(USE_LIBQS),1)
+  LIBQS_DIR  := $(ROOT)/common/libquakestop
+  LIBQS_SRCS := $(notdir $(wildcard $(LIBQS_DIR)/*.c))
+  OBJS       += $(LIBQS_SRCS:%.c=$(OBJDIR)/libqs/%.o)
+  CFLAGS     += -I$(LIBQS_DIR)
+  LDLIBS     += -lm
+endif
 
 # Link with q++ if there is any C++ source, otherwise with qcc.
 LINK := $(if $(SRCS_CXX),$(CXX),$(CC))
@@ -53,11 +65,15 @@ $(BIN): $(OBJS)
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+$(OBJDIR)/libqs/%.o: $(LIBQS_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(OBJDIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 clean:
 	rm -rf $(OBJDIR) $(BIN)

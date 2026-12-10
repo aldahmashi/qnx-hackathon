@@ -24,3 +24,7 @@ Thumbs.db
 # Secrets and logs
 .env
 *.log
+tools/.inject_seq
+tools/.qnx_offset
+evidence/trace_warning.txt
+evidence/trace_pids_all.txt

@@ -212,3 +212,17 @@ Either of these:
 - TensorFlow Lite and OpenCV are not packaged. You have to build them from `github.com/qnx-ports/build-files`.
 - The QEMU image has **no graphics** (no `/dev/screen`), so GUI samples like `gles2-gears` won't run.
 - Hackathon deadline: **Tue 15 Dec 2026, 2:00 pm ET = Wed 16 Dec, 3:00 am Malaysia time**.
+
+## Day-1 checks on the QNX target (10 Dec 2026, task T0)
+
+- **Real-time priority as `qnxuser`: works.** `on -p 60f` and `pthread_setschedparam(SCHED_FIFO, 60)` both succeed without root.
+  `pidin` shows a server's priority *while it waits*; it changes to the client's priority while serving a message (priority inheritance).
+  Timer pulses must carry the daemon's own priority (`qs_start_tick()` does this); a default-priority pulse drops the thread to 10.
+- **UDP from WSL2 to QNX: works.** The host is `192.168.122.1` as seen from the VM (libvirt bridge); QNX listens on 47001/47002, telemetry goes back to 47010.
+- **The QNX image has no `date` command.** Read the time with `python3 -c "import time;print(time.time())"`.
+- **The VM clock drifts behind the host clock** (about 1.7 s at boot, 3+ s after half an hour). The injectors measure the offset over ssh
+  (cached 60 s in `tools/.qnx_offset`) and stamp warnings in QNX time; without that, `alertd` would reject warnings as stale.
+- **`qcc` ignores `-MMD`.** `mk/qnx.mk` passes `-Wp,-MMD,…` instead so header edits trigger rebuilds.
+- **Needs root:** `tracelogger` (kernel tracing), `resmgr_attach` under `/dev`, and `pidin` listing other users' processes (e.g. `io-sock`).
+  Use `sudo` on the target; `superd`/`telemd` drop root right after registering `/dev/quakestop/status`.
+- `traceprinter` (host, in the SDP) decodes `.kev` files from the target.

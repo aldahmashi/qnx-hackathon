@@ -1,0 +1,204 @@
+/*
+ * superd — QuakeStop supervisor.
+ *
+ * - Creates shared memory /qs_state and starts the QuakeStop daemons.
+ * - Crash: a child that exits is restarted at once (waitpid, checked every
+ *   10 ms at the highest priority in the system).
+ * - Freeze: a child whose heartbeat in /qs_state is older than its limit is
+ *   killed (SIGKILL) and restarted. smrmd reloads its decision state and
+ *   vehicled its car state from /qs_state, so a restart mid-manoeuvre
+ *   continues where it stopped.
+ * - While smrmd is down, vehicled's own 200 ms rule brakes the car safely.
+ *
+ * Start with sudo to get /dev/quakestop/status (root is dropped after telemd starts).
+ *
+ * Usage: superd [-b bindir] [-r route] [-p start_pos_m] [-s kmh] [-P prio]
+ *               [-x name ...]   (do not start that daemon, e.g. -x sensord)
+ */
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include "qs_qnx.h"
+
+extern char **environ;
+
+#define GRACE_MS 1000            /* after a (re)start, before heartbeats count */
+
+struct child {
+    const char *name;
+    int         proc;            /* enum qs_proc, for heartbeat and restarts   */
+    int         hb_limit_ms;     /* heartbeat older than this = frozen         */
+    char       *argv[12];
+    pid_t       pid;
+    uint64_t    started_ms;
+    int         disabled;
+};
+
+static struct child kids[] = {
+    { "vehicled", QS_P_VEHICLED, QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0 },
+    { "smrmd",    QS_P_SMRMD,    QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0 },
+    { "alertd",   QS_P_ALERTD,   250,                   {0}, 0, 0, 0 },
+    { "sensord",  QS_P_SENSORD,  300,                   {0}, 0, 0, 0 },
+    { "telemd",   QS_P_TELEMD,   1000,                  {0}, 0, 0, 0 },
+};
+#define NKIDS (int)(sizeof kids / sizeof kids[0])
+
+static struct qs_shared *shm;
+/* After a restart, give the others time to recover: a frozen vehicled also
+ * stalls smrmd (it waits for vehicled's reply), which must not count. */
+static uint64_t settle_until_ms;
+#define SETTLE_MS 300
+
+static void start(struct child *k)
+{
+    pid_t pid;
+    int rc = posix_spawn(&pid, k->argv[0], NULL, NULL, k->argv, environ);
+    if (rc != 0) {
+        fprintf(stderr, "superd: cannot start %s: %s\n", k->argv[0], strerror(rc));
+        k->pid = 0;
+        return;
+    }
+    k->pid = pid;
+    k->started_ms = qs_now_ms();
+    printf("superd: started %s (pid %d)\n", k->name, (int)pid);
+}
+
+static void restart(struct child *k, const char *why)
+{
+    uint64_t t0 = qs_now_us();
+    qs_shm_write_begin(shm);
+    shm->restarts[k->proc]++;
+    qs_shm_write_end(shm);
+    start(k);
+    settle_until_ms = qs_now_ms() + SETTLE_MS;
+    printf("superd: RESTART %s (%s), restart #%u, spawn took %llu us\n", k->name, why,
+           shm->restarts[k->proc], (unsigned long long)(qs_now_us() - t0));
+}
+
+static char *dup_path(const char *dir, const char *name)
+{
+    size_t n = strlen(dir) + strlen(name) + 2;
+    char *p = malloc(n);
+    snprintf(p, n, "%s/%s", dir, name);
+    return p;
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    const char *bindir = ".", *route = NULL, *pos = NULL, *kmh = NULL;
+    int prio = 62, opt;
+    while ((opt = getopt(argc, argv, "b:r:p:s:P:x:")) != -1) {
+        switch (opt) {
+        case 'b': bindir = optarg; break;
+        case 'r': route = optarg; break;
+        case 'p': pos = optarg; break;
+        case 's': kmh = optarg; break;
+        case 'P': prio = atoi(optarg); break;
+        case 'x':
+            for (int i = 0; i < NKIDS; i++)
+                if (strcmp(kids[i].name, optarg) == 0) kids[i].disabled = 1;
+            break;
+        default:
+            fprintf(stderr, "usage: %s [-b bindir] [-r route] [-p pos] [-s kmh] [-P prio] [-x name]\n",
+                    argv[0]);
+            return 1;
+        }
+    }
+    qs_set_priority("superd", prio);
+    signal(SIGPIPE, SIG_IGN);
+
+    /* Fresh shared memory for a new run (old decision state must not leak in). */
+    shm_unlink(QS_SHM_NAME);
+    shm = qs_shm_map(1);
+    if (!shm) { perror("superd: shm"); return 1; }
+    if (geteuid() == 0) {
+        /* the daemons run as the normal user (see below): give them the memory */
+        const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
+        int fd = shm_open(QS_SHM_NAME, O_RDWR, 0);
+        if (fd < 0 || fchown(fd, su ? (uid_t)atoi(su) : 1000, sg ? (gid_t)atoi(sg) : 1000) != 0 ||
+            fchmod(fd, 0660) != 0)
+            perror("superd: cannot hand /qs_state to the normal user");
+        if (fd >= 0) close(fd);
+    }
+
+    /* Build each child's command line. */
+    for (int i = 0; i < NKIDS; i++) {
+        struct child *k = &kids[i];
+        int a = 0;
+        k->argv[a++] = dup_path(bindir, k->name);
+        if (k->proc == QS_P_VEHICLED) {
+            if (pos) { k->argv[a++] = "-p"; k->argv[a++] = (char *)pos; }
+            if (kmh) { k->argv[a++] = "-s"; k->argv[a++] = (char *)kmh; }
+        }
+        if (k->proc == QS_P_SMRMD && route) { k->argv[a++] = "-r"; k->argv[a++] = (char *)route; }
+        k->argv[a] = NULL;
+    }
+
+    printf("superd: supervising %d daemons, priority %d, heartbeat limit %d ms\n",
+           NKIDS, prio, QS_HEARTBEAT_LIMIT_MS);
+    /* Least privilege: if started as root (needed only for telemd's
+     * /dev/quakestop path), start telemd first, then drop root so every
+     * other daemon runs as the normal user. */
+    if (geteuid() == 0) {
+        for (int i = 0; i < NKIDS; i++)
+            if (kids[i].proc == QS_P_TELEMD && !kids[i].disabled) { start(&kids[i]); usleep(100000); }
+        const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
+        if (setgid(sg ? (gid_t)atoi(sg) : 1000) == 0 && setuid(su ? (uid_t)atoi(su) : 1000) == 0)
+            printf("superd: dropped root, daemons run as uid %d\n", (int)getuid());
+    }
+    for (int i = 0; i < NKIDS; i++) {
+        if (kids[i].disabled || kids[i].pid) continue;
+        start(&kids[i]);
+        usleep(50000);           /* vehicled first, then smrmd, then the inputs */
+    }
+
+    struct timespec next;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    for (;;) {
+        next.tv_nsec += QS_TICK_MS * 1000000L;
+        if (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        uint64_t now = qs_now_ms();
+
+        /* Crashed children. */
+        int status;
+        pid_t pid;
+        while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+            for (int i = 0; i < NKIDS; i++) {
+                if (kids[i].pid != pid) continue;
+                char why[64];
+                if (WIFSIGNALED(status)) snprintf(why, sizeof why, "killed by signal %d", WTERMSIG(status));
+                else snprintf(why, sizeof why, "exited with code %d", WEXITSTATUS(status));
+                printf("superd: %s (pid %d) %s\n", kids[i].name, (int)pid, why);
+                kids[i].pid = 0;
+                if (now - kids[i].started_ms < 1000) {
+                    /* crash loop (e.g. bad config): back off instead of spinning */
+                    printf("superd: %s died within 1 s of starting, retry in 500 ms\n", kids[i].name);
+                    kids[i].started_ms = now;
+                    continue;
+                }
+                restart(&kids[i], "crash");
+            }
+        }
+
+        /* Frozen children (alive but no heartbeat). */
+        for (int i = 0; i < NKIDS; i++) {
+            struct child *k = &kids[i];
+            if (k->disabled) continue;
+            if (!k->pid) { if (now - k->started_ms > 500) restart(k, "not running"); continue; }
+            if (now - k->started_ms < GRACE_MS || now < settle_until_ms) continue;
+            uint64_t hb = shm->heartbeat_ms[k->proc];
+            if (hb && now > hb && now - hb > (uint64_t)k->hb_limit_ms) {
+                printf("superd: %s FROZEN (no heartbeat for %llu ms) -> kill and restart\n",
+                       k->name, (unsigned long long)(now - hb));
+                kill(k->pid, SIGKILL);
+                waitpid(k->pid, &status, 0);
+                k->pid = 0;
+                restart(k, "frozen");
+            }
+        }
+        shm->heartbeat_ms[QS_P_SUPERD] = now;
+    }
+}

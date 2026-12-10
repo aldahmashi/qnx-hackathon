@@ -1,0 +1,70 @@
+# Bay Bridge corridor (I-80, San Francisco -> Oakland), HAND-MADE fallback route.
+# Segment lengths are APPROXIMATE (rounded public figures), not survey data.
+# Replace with the OpenStreetMap export (tools/osm_to_route.py, task T6) when ready;
+# OSM data would be (c) OpenStreetMap contributors, ODbL.
+name Bay Bridge corridor (approx.)
+seg 0 900 road      # San Francisco city approach
+seg 180 200 junction  # city junction
+seg 420 440 junction  # city junction
+seg 600 625 overpass  # freeway overpass over the street
+seg 900 3900 bridge    # elevated approach + West Span (suspension)
+seg 3900 4000 road      # Yerba Buena Island west
+seg 4000 4165 tunnel    # Yerba Buena Island tunnel
+seg 4165 4400 road      # Yerba Buena Island east
+seg 4400 7900 bridge    # East Span
+seg 7900 9500 road      # Oakland approach
+seg 8300 8320 junction  # Oakland junction
+# kerb-side stop spots every 50 m on plain road (the planner removes the ones in no-stop zones)
+spot 50
+spot 100
+spot 150
+spot 200
+spot 250
+spot 300
+spot 350
+spot 400
+spot 450
+spot 500
+spot 550
+spot 600
+spot 650
+spot 700
+spot 750
+spot 800
+spot 850
+spot 3950
+spot 4200
+spot 4250
+spot 4300
+spot 4350
+spot 7950
+spot 8000
+spot 8050
+spot 8100
+spot 8150
+spot 8200
+spot 8250
+spot 8300
+spot 8350
+spot 8400
+spot 8450
+spot 8500
+spot 8550
+spot 8600
+spot 8650
+spot 8700
+spot 8750
+spot 8800
+spot 8850
+spot 8900
+spot 8950
+spot 9000
+spot 9050
+spot 9100
+spot 9150
+spot 9200
+spot 9250
+spot 9300
+spot 9350
+spot 9400
+spot 9450
