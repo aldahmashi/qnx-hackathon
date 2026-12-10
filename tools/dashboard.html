@@ -203,10 +203,10 @@ const STATE_HELP = { NORMAL:'driving normally', WARN:'warning: hazards on, gentl
 const REASONS = ['', 'warning accepted', 'confirmed by 2 of 3 sources', 'own sensor: strong shaking',
   'official cancel', 'no confirmation by S-wave time: cancel', 'car stopped', 'shaking ended', 'route clear',
   'stop before structure', 'drive off bridge', 'crawl, stop in lane', 'tunnel exit', 'no spot in time'];
-const PRIO = { superd:62, vehicled:60, smrmd:55, alertd:50, sensord:45, aid:10, telemd:8 };
-const HB_LIMIT = { superd:50, vehicled:50, smrmd:50, alertd:250, sensord:300, aid:2000, telemd:1000 };
+const PRIO = { superd:62, vehicled:60, smrmd:55, alertd:50, sensord:45, aid:10, telemd:20 };
+const HB_LIMIT = { superd:50, vehicled:50, smrmd:50, alertd:250, sensord:300, aid:10000, telemd:1000 };
 const GROUPS = [['Earthquake', ['warning', 'quake', 'blind', 'real']], ['Road events (AI should say "road")', ['pothole', 'bump', 'braking']],
-  ['Security', ['attacks']], ['Faults', ['kill_smrmd', 'freeze_veh', 'kill_aid']], ['System', ['restart', 'restart1', 'restart2']]];
+  ['Security', ['attacks']], ['Faults (via /dev/quakestop/ctl)', ['kill_smrmd', 'freeze_veh', 'kill_aid', 'hog', 'quake_hog']], ['System', ['restart', 'restart1', 'restart2']]];
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();

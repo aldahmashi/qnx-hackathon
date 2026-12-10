@@ -11,6 +11,8 @@
  */
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <sys/iofunc.h>
 #include <sys/socket.h>
@@ -102,9 +104,70 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
     return _RESMGR_NPARTS(1);
 }
 
+/* ---------------- /dev/quakestop/ctl (write-only) ----------------
+ *   echo "kill smrmd"  > /dev/quakestop/ctl   SIGKILL a daemon (superd restarts it)
+ *   echo "stop vehicled" > ...                SIGSTOP (freeze: superd detects it)
+ *   echo "cont vehicled" > ...                SIGCONT
+ *   echo "hog 10"      > ...                  start cpuhog for 10 s (overload test)
+ *   echo "hog 20 2"    > ...                  the same, starting after 2 s
+ * Only the QuakeStop user may write (mode 0620). */
+static char hog_path[256];
+
+static int ctl_command(char *line)
+{
+    char verb[16] = "", what[32] = "", extra[16] = "";
+    if (sscanf(line, "%15s %31s %15s", verb, what, extra) < 1) return EINVAL;
+    if (!strcmp(verb, "hog")) {
+        int secs = atoi(what);
+        if (secs < 1 || secs > 60) secs = 10;
+        int wait_s = atoi(extra);
+        if (wait_s < 0 || wait_s > 30) wait_s = 0;
+        char sarg[16], warg[16];
+        snprintf(sarg, sizeof sarg, "%d", secs);
+        snprintf(warg, sizeof warg, "%d", wait_s);
+        char *argv[] = { hog_path, "-d", sarg, "-w", warg, NULL };
+        pid_t pid;
+        int rc = posix_spawn(&pid, hog_path, NULL, NULL, argv, environ);
+        qs_log("telemd: ctl: hog %d s (starts in %d s) -> %s\n", secs, wait_s,
+               rc ? strerror(rc) : "cpuhog started");
+        return rc ? rc : EOK;
+    }
+    int sig = !strcmp(verb, "kill") ? SIGKILL : !strcmp(verb, "stop") ? SIGSTOP :
+              !strcmp(verb, "cont") ? SIGCONT : 0;
+    if (!sig) return EINVAL;
+    if (!ai) ai = qs_ai_map(0);
+    for (int p = 1; p < QS_P_COUNT; p++) {               /* never superd itself */
+        if (strcmp(what, proc_name[p]) || p == QS_P_TELEMD) continue;
+        pid_t pid = ai ? ai->pid[p] : 0;
+        if (pid <= 0) return ESRCH;
+        int rc = kill(pid, sig) == 0 ? EOK : errno;
+        qs_log("telemd: ctl: %s %s (pid %d) -> %s\n", verb, what, (int)pid, rc ? strerror(rc) : "done");
+        return rc;
+    }
+    return ESRCH;
+}
+
+static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
+{
+    int st = iofunc_write_verify(ctp, msg, ocb, NULL);
+    if (st != EOK) return st;
+    if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
+    size_t n = _IO_WRITE_GET_NBYTES(msg);
+    char buf[128];
+    if (n >= sizeof buf) return E2BIG;
+    if (resmgr_msgread(ctp, buf, n, sizeof msg->i) != (ssize_t)n) return errno;
+    buf[n] = 0;
+    int rc = EOK;
+    for (char *save = NULL, *l = strtok_r(buf, "\n;", &save); l; l = strtok_r(NULL, "\n;", &save))
+        if ((rc = ctl_command(l)) != EOK) break;
+    if (rc != EOK) return rc;
+    _IO_SET_WRITE_NBYTES(ctp, n);
+    return _RESMGR_NPARTS(0);
+}
+
 static dispatch_t *dpp;
 
-/* Register /dev/quakestop/status (needs root / PROCMGR_AID_PATHSPACE). */
+/* Register /dev/quakestop/status and /ctl (needs root / PROCMGR_AID_PATHSPACE). */
 static int resmgr_setup(void)
 {
     static resmgr_connect_funcs_t cfuncs;
@@ -124,7 +187,19 @@ static int resmgr_setup(void)
                 QS_DEV_PATH, strerror(errno));
         return -1;
     }
-    printf("telemd: resource manager %s/status ready\n", QS_DEV_PATH);
+    /* ctl: writable by the QuakeStop user only (owner after root is dropped) */
+    static resmgr_connect_funcs_t ccf;
+    static resmgr_io_funcs_t cio;
+    static iofunc_attr_t cattr;
+    iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &ccf, _RESMGR_IO_NFUNCS, &cio);
+    cio.write = io_write;
+    iofunc_attr_init(&cattr, S_IFREG | 0620, NULL, NULL);
+    const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
+    cattr.uid = su ? (uid_t)atoi(su) : getuid();
+    cattr.gid = sg ? (gid_t)atoi(sg) : getgid();
+    if (resmgr_attach(dpp, &rattr, QS_DEV_PATH "/ctl", _FTYPE_ANY, 0, &ccf, &cio, &cattr) < 0)
+        fprintf(stderr, "telemd: cannot register %s/ctl: %s\n", QS_DEV_PATH, strerror(errno));
+    qs_log("telemd: resource manager %s/status and /ctl ready\n", QS_DEV_PATH);
     return 0;
 }
 
@@ -147,7 +222,7 @@ static void drop_root(void)
     uid_t uid = su ? (uid_t)atoi(su) : 1000;
     gid_t gid = sg ? (gid_t)atoi(sg) : 1000;
     if (setgid(gid) == 0 && setuid(uid) == 0)
-        printf("telemd: dropped root, now running as uid %d\n", (int)getuid());
+        qs_log("telemd: dropped root, now running as uid %d\n", (int)getuid());
     else
         perror("telemd: cannot drop root");
 }
@@ -156,8 +231,15 @@ static void drop_root(void)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    qs_log_init("telemd");
+    signal(SIGCHLD, SIG_IGN);            /* finished cpuhog runs are reaped by the kernel */
+    {   /* cpuhog lives next to telemd */
+        const char *slash = strrchr(argv[0], '/');
+        int dl = slash ? (int)(slash - argv[0]) : 0;
+        snprintf(hog_path, sizeof hog_path, "%.*s%scpuhog", dl, argv[0], slash ? "/" : "./");
+    }
     const char *host = "192.168.122.1";      /* the WSL2 host as seen from the QEMU VM */
-    int port = QS_PORT_TELEM, prio = 8, use_resmgr = 1, opt;
+    int port = QS_PORT_TELEM, prio = 20, use_resmgr = 1, opt;
     while ((opt = getopt(argc, argv, "h:p:P:n")) != -1) {
         switch (opt) {
         case 'h': host = optarg; break;
@@ -185,7 +267,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "telemd: bad host %s\n", host);
         return 1;
     }
-    printf("telemd: sending telemetry to %s:%d at 20 Hz, priority %d\n", host, port, prio);
+    qs_harden("telemd", prio, QS_ALLOW_SPAWN);
+    qs_log("telemd: sending telemetry to %s:%d at 20 Hz, priority %d\n", host, port, prio);
 
     for (;;) {
         usleep(50000);

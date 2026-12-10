@@ -1,0 +1,20 @@
+Recorded while cpuhog kept all CPUs busy (8 threads, priority 12, one per CPU).
+Warning path through QNX message passing (kernel trace, t = 0: alertd sends the warning to smrmd)
+    -82.4 us  cpu 0  io-sock -> alertd: UDP packet delivered (the network stack is a QNX server too)
+      0.0 us  cpu 0  alertd -> smrmd: MsgSend(accepted warning)
+      5.4 us  cpu 0  smrmd receives it (MsgReceive returns)
+     36.9 us  cpu 0  smrmd -> vehicled: MsgSend(first command: hazards on, slow down)
+     37.5 us  cpu 0  vehicled receives the command
+=> network packet to driving command: 119.3 us
+
+The hog started about 1 s into the 6 s trace, so ~83 % means every CPU was fully busy from then on.
+CPU time per process over the whole trace (6.00 s), from THRUNNING events
+cpu     cpuhog   superd vehicled    smrmd   alertd  sensord   telemd      aid
+  0      80.6%     0.2%     0.2%     0.2%     0.1%     0.0%     0.0%     0.0%
+  1      82.6%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%
+  2      82.7%     0.0%     0.0%     0.0%     0.0%     0.0%     0.1%     0.0%
+  3      83.3%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%
+  4      83.4%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%
+  5      83.4%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%
+  6      83.4%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%
+  7      83.3%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%     0.0%

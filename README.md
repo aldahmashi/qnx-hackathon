@@ -43,7 +43,7 @@ Robotaxis now carry passengers in earthquake cities such as San Francisco, Los A
                                                               (safe braking if no command for 200 ms)
                                   /qs_state  shared memory: decision + car state (crash recovery)
                                   superd   (prio 62)  starts, restarts crashed or frozen daemons
- dashboard.py ◀──UDP 47010─────  telemd   (prio 8)   telemetry + /dev/quakestop/status
+ dashboard.py ◀──UDP 47010─────  telemd   (prio 20)  telemetry + /dev/quakestop/status, /ctl
 ```
 
 | Process | Role |
@@ -67,14 +67,18 @@ The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the
 | Message passing: `name_attach` / `name_open`, `MsgSend` / `MsgReceive` / `MsgReply` | `alertd`, `sensord` → `smrmd` → `vehicled` | The only path from a warning to the car. Synchronous, with the car state returned in the reply. Kernel trace: **network packet to driving command in 55 µs** (`evidence/trace_chain.txt`). |
 | Priority inheritance | `vehicled` serving `smrmd` | A server runs at its client's priority while serving it (seen live: `vehicled` at 55 while handling `smrmd`'s command). |
 | Pulses + `timer_create` (`SIGEV_PULSE_INIT`) | `common/qs_qnx.h` `qs_start_tick()` | 100 Hz control and physics ticks. The pulse carries the daemon's own priority, so a tick never runs at a lower priority. |
-| `SCHED_FIFO` priorities | every daemon (`-P`) | superd 62 > vehicled 60 > smrmd 55 > alertd 50 > sensord 45 > aid 10 > telemd 8. Safety work always runs before the AI, logging and telemetry. |
+| `SCHED_FIFO` priorities | every daemon (`-P`) | superd 62 > vehicled 60 > smrmd 55 > alertd 50 > sensord 45 > telemd 20 > aid 10. Safety work always runs before telemetry and the AI. Tested with `cpuhog` (8 busy threads at priority 12, one per CPU): the stop is unchanged (864.4 m vs 864.5 m), and the kernel trace shows **packet → driving command in 119 µs** while every CPU is busy (`evidence/trace_chain_hog.txt`). The AI starves under the hog, by design, and `smrmd` uses the plain 2-of-3 rule. |
+| CPU pinning: `ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT)` | `common/qs_qnx.h` `qs_pin_cpus()` | Safety daemons run on CPU 0 only; `aid` on CPU 1, `telemd` on CPU 2. The mask is inherited by later threads. (QNX 8.0 accepts only runmasks that match a scheduler cluster, by default one CPU or all, so each process gets one CPU.) |
+| `procmgr_ability()`: deny + lock | `common/qs_qnx.h` `qs_lockdown()` | After start-up each daemon gives up 26–28 abilities for good (spawn, fork, setuid, I/O privileges, interrupts, physical memory, reboot, clock set, path space, tracing, …), locked so they cannot be taken back and not passed on. A hijacked daemon cannot start programs or touch hardware. Only `superd` and `telemd` keep spawn. |
+| `mlockall()` + a granted ability | safety daemons; `superd` grants `PROCMGR_AID_MEM_LOCK` | Code and data of every safety daemon stay in RAM: no page fault in the stop path. Normal users may not lock memory, so `superd`, while still root, allows exactly this one ability to the daemons it starts, then drops root. |
 | `MsgSendPulse` with a fixed priority | `sensord` → `aid` | The AI is fed by a pulse, which is queued and never waited on, so a slow or crashed AI cannot delay the safety path. The pulse is sent at priority 10, so it cannot lift `aid` to `sensord`'s priority. |
 | POSIX shared memory (`shm_open`, `mmap`) with a seqlock | `/qs_state`, `/qs_ai`, `common/qs_qnx.h`, `common/qs_ai.h` | `smrmd` saves its decision and `vehicled` the car state every tick; after a restart both continue mid-manoeuvre. `sensord` hands the AI 10 s of sensor data without copying it through a message. |
-| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. If superd itself (highest priority) wakes late, the whole machine paused (e.g. the VM was descheduled), so no daemon is blamed. A new `aid` binary can be swapped in while the car drives (rename, then `slay aid`: restarted in 2.9 ms). |
-| Resource manager (`iofunc` / `dispatch`, `resmgr_attach`) | `telemd`: `/dev/quakestop/status` | Live state, votes, alert counters and process health readable with `cat` on the target. |
+| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. superd never waits for a killed process to finish dying (a starved low-priority process can take seconds), so it keeps watching the others. If superd itself (highest priority) wakes late, the whole machine paused (e.g. the VM was descheduled), so no daemon is blamed. A new `aid` binary can be swapped in while the car drives (rename, then `slay aid`: restarted in 2.9 ms). |
+| Resource manager (`iofunc` / `dispatch`, `resmgr_attach`) | `telemd`: `/dev/quakestop/status`, `/dev/quakestop/ctl` | `status`: live state, votes, alert counters and process health, readable with `cat`. `ctl` (mode 0620, owner only): fault injection with `echo "kill smrmd"`, `"stop vehicled"`, `"hog 20"` > `/dev/quakestop/ctl`. Commands are checked and can never touch `superd` or `telemd`. The dashboard's fault buttons use it. |
+| System logger `slog2` | `common/qs_qnx.h` `qs_log()` | Every daemon also logs to its own slog2 buffer: `slog2info -b smrmd` on the target. The lines also appear in kernel traces. |
 | Least privilege | `superd`, `telemd` | Root is used only to register the `/dev` path; then `setuid` to the normal user. All safety daemons run as `qnxuser`; `/qs_state` is handed to that user with mode 0660. |
 | `io-sock` network stack (a message-passing server) | UDP in `alertd`, `sensord`, `telemd` | Visible in the kernel trace as the `io-sock → alertd` reply that delivers the packet. |
-| Kernel event tracing: `tracelogger`, `traceprinter` | `scripts/trace.sh`, `tools/trace_chain.py` | Proves the warning path and its timing from kernel timestamps; `.kev` file opens in Momentics System Profiler. |
+| Kernel event tracing: `tracelogger`, `traceprinter`, `on -p` | `scripts/trace.sh [--hog]`, `tools/trace_chain.py`, `tools/trace_load.py` | Proves the warning path and its timing from kernel timestamps, with and without a full CPU load; `.kev` files open in Momentics System Profiler. `tracelogger` runs at priority 50 so the hog cannot stop it. |
 
 ## Evidence
 
@@ -172,11 +176,14 @@ tools/inject_shake.py --event pothole --amp 0.4     # the AI says "road": no sto
 tools/inject_shake.py --replay tools/ai/data/openeew/oaxaca2020_015.csv --peak 0.3   # a real quake
 scripts/qs-restart.sh city.route 300 60             # restart QuakeStop on QNX (route, position, km/h)
 ssh qnx cat /dev/quakestop/status                   # live state from the resource manager
-ssh qnx slay -s KILL smrmd                          # fault test: superd restarts it
+ssh qnx 'echo "kill smrmd" > /dev/quakestop/ctl'  # fault test: superd restarts it
+ssh qnx 'echo "hog 20" > /dev/quakestop/ctl'      # all CPUs busy for 20 s (cpuhog, priority 12)
+ssh qnx slog2info -b smrmd                          # the decision log in the QNX system logger
 
 python3 -I tools/ai/fetch_openeew.py  # download the real test records (not in git)
 make evidence                  # evidence campaign on QNX -> evidence/
 scripts/trace.sh               # kernel trace of a warning -> evidence/trace_chain.txt
+scripts/trace.sh --hog         # the same with every CPU busy -> evidence/trace_chain_hog.txt
 ```
 
 The QNX VM clock drifts from the host clock (no time sync on the image); the injectors measure the offset over ssh and stamp warnings in QNX time.

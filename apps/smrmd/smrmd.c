@@ -38,6 +38,7 @@ static const char *reason_name(uint32_t r)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);     /* print each line at once (logs, ssh) */
+    qs_log_init("smrmd");
     const char *route_path = NULL;
     int policy = QS_POL_QUAKESTOP, prio = 55, opt;
     while ((opt = getopt(argc, argv, "r:m:P:")) != -1) {
@@ -72,7 +73,7 @@ int main(int argc, char **argv)
     if (shm->heartbeat_ms[QS_P_SMRMD] && now - shm->heartbeat_ms[QS_P_SMRMD] < 5000 &&
         shm->dec.state != QS_ST_NORMAL) {
         core.dec = shm->dec;
-        printf("smrmd: RECOVERED state %s from shared memory (stop target %.1f m)\n",
+        qs_log("smrmd: RECOVERED state %s from shared memory (stop target %.1f m)\n",
                qs_state_name(core.dec.state), core.dec.stop_target_m);
     }
 
@@ -89,7 +90,8 @@ int main(int argc, char **argv)
     struct qs_ai_shared *ai = NULL;       /* dashboard extras (qs_ai.h) */
     uint64_t ai_retry_ms = 0;
     uint32_t last_blocked = 0;
-    printf("smrmd: ready (%s), route '%s', policy %d, priority %d\n",
+    qs_harden("smrmd", prio, 0);
+    qs_log("smrmd: ready (%s), route '%s', policy %d, priority %d\n",
            QS_NAME_SMRMD, route.name, policy, prio);
 
     for (;;) {
@@ -136,7 +138,7 @@ control_tick:;
                 veh = -1;
             } else if (alert_recv_us && cmd.hazards) {
                 uint64_t dt = qs_now_us() - alert_recv_us;
-                printf("smrmd: TIMING warning received -> first safety command sent: %llu us\n",
+                qs_log("smrmd: TIMING warning received -> first safety command sent: %llu us\n",
                        (unsigned long long)dt);
                 shm->last_first_brake_ms = now;
                 alert_recv_us = 0;
@@ -144,10 +146,10 @@ control_tick:;
         }
 
         if (core.dec.state != last_state) {
-            printf("smrmd: %s -> %s  (%s)\n", qs_state_name(last_state),
+            qs_log("smrmd: %s -> %s  (%s)\n", qs_state_name(last_state),
                    qs_state_name(core.dec.state), reason_name(core.dec.reason));
             if (core.dec.state == QS_ST_STOPPING)
-                printf("smrmd: PLAN %s, stop target %s%.1f m (car at %.1f m, %.0f km/h)\n",
+                qs_log("smrmd: PLAN %s, stop target %s%.1f m (car at %.1f m, %.0f km/h)\n",
                        qs_plan_name(core.plan), core.dec.stop_target_m < 0 ? "in lane ~" : "",
                        core.dec.stop_target_m < 0
                            ? car.pos_m + car.speed_mps * car.speed_mps / (2.0 * QS_DECEL_GENTLE)
@@ -156,12 +158,12 @@ control_tick:;
             last_state = core.dec.state;
             last_plan = core.plan;
         } else if (core.plan != last_plan) {
-            printf("smrmd: PLAN changed -> %s\n", qs_plan_name(core.plan));
+            qs_log("smrmd: PLAN changed -> %s\n", qs_plan_name(core.plan));
             last_plan = core.plan;
         }
 
         if (alert_to_log) {                   /* logging off the safety path */
-            printf("smrmd: warning event %u M%.1f intensity %.1f, S-wave in %.1f s%s\n",
+            qs_log("smrmd: warning event %u M%.1f intensity %.1f, S-wave in %.1f s%s\n",
                    last_alert.event_id, last_alert.magnitude, last_alert.pred_intensity,
                    ((double)last_alert.s_arrival_abs_ms - (double)now) / 1000.0,
                    last_alert.cancel ? " (CANCEL)" : "");
@@ -179,7 +181,7 @@ control_tick:;
             ai->plan = core.dec.state == QS_ST_STOPPING || core.dec.state == QS_ST_HOLD ? core.plan : 0;
             ai->ai_quake_seen = (uint32_t)core.ai_quake;
             if (core.ai_blocked != last_blocked) {
-                printf("smrmd: strong own-sensor shaking NOT counted: AI says road (%u times)\n",
+                qs_log("smrmd: strong own-sensor shaking NOT counted: AI says road (%u times)\n",
                        core.ai_blocked);
                 last_blocked = core.ai_blocked;
             }

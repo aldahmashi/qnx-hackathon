@@ -104,6 +104,11 @@ def console_loop():
 
 
 # ---- demo actions: fixed commands only ----
+def ctl(command):
+    """A fixed command for QuakeStop's control device on QNX."""
+    return ['ssh', 'qnx', f'echo "{command}" > /dev/quakestop/ctl']
+
+
 def build_actions(route_file, start_pos):
     py = sys.executable
     al = [py, os.path.join(HERE, 'inject_alerts.py')]
@@ -117,9 +122,15 @@ def build_actions(route_file, start_pos):
         'bump':       ('Speed bump 0.3 g', [sh + ['--event', 'speed_bump', '--amp', '0.3', '--duration', '8', '--seed', '4']]),
         'braking':    ('Hard braking 0.4 g', [sh + ['--event', 'braking', '--amp', '0.4', '--duration', '8', '--seed', '5']]),
         'attacks':    ('Fake / stale / replayed warnings', [al + ['all']]),
-        'kill_smrmd': ('Kill smrmd (decision core)', [['ssh', 'qnx', 'slay -s KILL smrmd']]),
-        'freeze_veh': ('Freeze vehicled', [['ssh', 'qnx', 'slay -s STOP vehicled']]),
-        'kill_aid':   ('Kill aid (AI)', [['ssh', 'qnx', 'slay -s KILL aid']]),
+        # Faults go through QuakeStop's own resource manager /dev/quakestop/ctl
+        # (telemd checks each command and never touches superd or itself).
+        'kill_smrmd': ('Kill smrmd (decision core)', [ctl('kill smrmd')]),
+        'freeze_veh': ('Freeze vehicled', [ctl('stop vehicled')]),
+        'kill_aid':   ('Kill aid (AI)', [ctl('kill aid')]),
+        'hog':        ('CPU hog: 8 busy threads, 20 s', [ctl('hog 20')]),
+        # the hog starts 2 s late: the alert injector needs ssh (priority 10) first
+        'quake_hog':  ('Quake while every CPU is busy', [ctl('hog 25 2'), al + ['valid', '--eta', '8'],
+                                                         sh + ['--s-at', '7', '--peak', '0.3']]),
     }
     for i, pos in enumerate(start_pos):
         acts['restart' if i == 0 else f'restart{i}'] = (

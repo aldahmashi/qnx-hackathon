@@ -76,6 +76,7 @@ static void send_shake(uint16_t source, int stale, int level, float peak, uint64
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    qs_log_init("sensord");
     int port = QS_PORT_SHAKE, prio = 45, opt;
     while ((opt = getopt(argc, argv, "p:P:")) != -1) {
         switch (opt) {
@@ -99,7 +100,8 @@ int main(int argc, char **argv)
     struct timeval tv = { 0, 50000 };            /* wake every 50 ms for stale checks */
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
-    printf("sensord: listening on UDP %d, weak %.2f g, strong %.2f g, priority %d\n",
+    qs_harden("sensord", prio, 0);
+    qs_log("sensord: listening on UDP %d, weak %.2f g, strong %.2f g, priority %d\n",
            port, WEAK_G, STRONG_G, prio);
 
     int last_level[4] = { -1, -1, -1, -1 };
@@ -111,7 +113,7 @@ int main(int argc, char **argv)
         /* Stale check for every source we have heard from. */
         for (int s = QS_SRC_ROADSIDE; s <= QS_SRC_OWN_IMU; s++) {
             if (src[s].last_rx_ms && !src[s].stale_sent && now - src[s].last_rx_ms > STALE_MS) {
-                printf("sensord: source %d STALE (no data for %d ms) -> no vote\n", s, STALE_MS);
+                qs_log("sensord: source %d STALE (no data for %d ms) -> no vote\n", s, STALE_MS);
                 send_shake((uint16_t)s, 1, 0, 0.0f, now);
                 src[s].stale_sent = 1;
                 last_level[s] = -1;
@@ -122,7 +124,7 @@ int main(int argc, char **argv)
 
         if (len != (ssize_t)sizeof pkt || pkt.magic != QS_SHAKE_MAGIC ||
             (pkt.source != QS_SRC_OWN_IMU && pkt.source != QS_SRC_ROADSIDE)) {
-            printf("sensord: dropped bad packet (%zd bytes)\n", len);
+            qs_log("sensord: dropped bad packet (%zd bytes)\n", len);
             continue;
         }
         struct src_state *st = &src[pkt.source];
@@ -140,7 +142,7 @@ int main(int argc, char **argv)
         }
         if (frozen) {                       /* identical samples: stuck sensor */
             if (!st->stale_sent) {
-                printf("sensord: source %u FROZEN (identical samples) -> no vote\n", pkt.source);
+                qs_log("sensord: source %u FROZEN (identical samples) -> no vote\n", pkt.source);
                 st->stale_sent = 1;
             }
             send_shake(pkt.source, 1, 0, 0.0f, now);
@@ -148,12 +150,12 @@ int main(int argc, char **argv)
             continue;
         }
         if (st->stale_sent) {
-            printf("sensord: source %u data back\n", pkt.source);
+            qs_log("sensord: source %u data back\n", pkt.source);
             st->stale_sent = 0;
         }
         int level = peak >= STRONG_G ? 2 : peak >= WEAK_G ? 1 : 0;
         if (level != last_level[pkt.source]) {
-            printf("sensord: source %u level %d (%s), peak %.3f g\n", pkt.source, level,
+            qs_log("sensord: source %u level %d (%s), peak %.3f g\n", pkt.source, level,
                    level == 2 ? "STRONG" : level == 1 ? "weak" : "none", peak);
             last_level[pkt.source] = level;
         }

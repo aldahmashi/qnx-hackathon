@@ -89,6 +89,7 @@ static void parse_approved(const char *list)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);     /* print each line at once (logs, ssh) */
+    qs_log_init("alertd");
     int port = QS_PORT_ALERT, prio = 50, opt;
     parse_approved("1");
     while ((opt = getopt(argc, argv, "p:a:P:")) != -1) {
@@ -115,7 +116,8 @@ int main(int argc, char **argv)
     struct timeval tv = { 0, 20000 };
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
-    printf("alertd: listening on UDP %d, %d approved sender(s), priority %d\n",
+    qs_harden("alertd", prio, 0);
+    qs_log("alertd: listening on UDP %d, %d approved sender(s), priority %d\n",
            port, n_approved, prio);
 
     int smr = -1;                                    /* connection to smrmd */
@@ -136,7 +138,7 @@ int main(int argc, char **argv)
         const struct qs_alert *a = &pkt.a;
         int r = check(a, len, now);
         if (r != QS_REJ_OK) {
-            printf("alertd: REJECT from %s: %s (src %u seq %u, age %lld ms)\n",
+            qs_log("alertd: REJECT from %s: %s (src %u seq %u, age %lld ms)\n",
                    inet_ntoa(from.sin_addr), reject_name(r),
                    r != QS_REJ_BAD_MAGIC ? a->source_id : 0, r != QS_REJ_BAD_MAGIC ? a->seq : 0,
                    r != QS_REJ_BAD_MAGIC ? (long long)(now - a->issued_ms) : 0LL);
@@ -164,7 +166,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "alertd: cannot reach smrmd: %s\n", strerror(errno));
         }
         /* log only after forwarding: logging is a message to the file system, keep it off the safety path */
-        printf("alertd: ACCEPT src %u seq %u event %u%s, age %llu ms\n",
+        qs_log("alertd: ACCEPT src %u seq %u event %u%s, age %llu ms\n",
                a->source_id, a->seq, a->event_id, a->cancel ? " CANCEL" : "",
                (unsigned long long)(now > a->issued_ms ? now - a->issued_ms : 0));
 

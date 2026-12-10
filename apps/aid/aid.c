@@ -42,6 +42,7 @@ static void send_ai(int *smr, const struct qs_ai_vote *v, uint64_t now)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    qs_log_init("aid");
     int prio = 10, verbose = 0, opt;
     while ((opt = getopt(argc, argv, "P:v")) != -1) {
         switch (opt) {
@@ -66,7 +67,8 @@ int main(int argc, char **argv)
     name_attach_t *att = name_attach(NULL, QS_NAME_AID, 0);
     if (!att) { perror("aid: name_attach"); return 1; }
     if (qs_start_tick(att->chid, PULSE_TICK, 500) != 0) { perror("aid: timer"); return 1; }
-    printf("aid: ready (%s), priority %d, model: %s\n", QS_NAME_AID, prio, qs_ai_model_info);
+    qs_harden("aid", prio, 0);
+    qs_log("aid: ready (%s), priority %d, model: %s\n", QS_NAME_AID, prio, qs_ai_model_info);
 
     static float hist[QS_AI_HIST];
     struct qs_ai_vote vote = { 0 };
@@ -88,7 +90,7 @@ int main(int argc, char **argv)
                 memset(&vote, 0, sizeof vote);            /* data stopped: forget */
                 ai->is_quake = 0;
                 ai->score = ai->smoothed = 0;
-                printf("aid: no data for 1 s, decision reset\n");
+                qs_log("aid: no data for 1 s, decision reset\n");
                 last_quake = 0;
             }
             ai->eval_t_ms = now;                          /* "aid alive" for telemd */
@@ -138,10 +140,10 @@ int main(int argc, char **argv)
         send_ai(&smr, &vote, ai->eval_t_ms);
 
         if (quake != last_quake)
-            printf("aid: %s (smoothed %.2f, window peak %.3f g, %u us)\n",
+            qs_log("aid: %s (smoothed %.2f, window peak %.3f g, %u us)\n",
                    quake ? "EARTHQUAKE confirmed" : "back to road / quiet", vote.ema, peak, us);
         else if (verbose && scored)
-            printf("aid: score %.2f smoothed %.2f peak %.3f g (%u us)\n", p, vote.ema, peak, us);
+            qs_log("aid: score %.2f smoothed %.2f peak %.3f g (%u us)\n", p, vote.ema, peak, us);
         last_quake = quake;
     }
 }

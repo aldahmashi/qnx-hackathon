@@ -47,6 +47,8 @@ struct qs_ai_shared {
     uint32_t plan;                  /* enum qs_plan of the current stop        */
     uint32_t ai_blocked;            /* strong own shaking the AI kept from voting */
     uint32_t ai_quake_seen;         /* smrmd's view of the AI decision         */
+    /* written by superd, for /dev/quakestop/ctl in telemd */
+    int32_t  pid[QS_P_COUNT];       /* current pid of each daemon, 0 = none    */
 };
 
 static inline struct qs_ai_shared *qs_ai_map(int create)

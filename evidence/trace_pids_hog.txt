@@ -1,0 +1,8 @@
+./superd                                                                         53747741
+data/home/qnxuser/qnx-hackathon/bin/aid                                          53755944
+data/home/qnxuser/qnx-hackathon/bin/alertd                                       53755938
+data/home/qnxuser/qnx-hackathon/bin/sensord                                      53755940
+data/home/qnxuser/qnx-hackathon/bin/smrmd                                        53755937
+data/home/qnxuser/qnx-hackathon/bin/telemd                                       53755935
+data/home/qnxuser/qnx-hackathon/bin/vehicled                                     53755936
+system/bin/io-sock                                                                  81931

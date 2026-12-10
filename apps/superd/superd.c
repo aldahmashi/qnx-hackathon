@@ -34,19 +34,21 @@ struct child {
     pid_t       pid;
     uint64_t    started_ms;
     int         disabled;
+    int         frozen;          /* SIGKILL sent, waiting for it to be gone   */
 };
 
 static struct child kids[] = {
-    { "vehicled", QS_P_VEHICLED, QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0 },
-    { "smrmd",    QS_P_SMRMD,    QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0 },
-    { "alertd",   QS_P_ALERTD,   250,                   {0}, 0, 0, 0 },
-    { "sensord",  QS_P_SENSORD,  300,                   {0}, 0, 0, 0 },
-    { "aid",      QS_P_AID,      2000,                  {0}, 0, 0, 0 },
-    { "telemd",   QS_P_TELEMD,   1000,                  {0}, 0, 0, 0 },
+    { "vehicled", QS_P_VEHICLED, QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0, 0 },
+    { "smrmd",    QS_P_SMRMD,    QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0, 0 },
+    { "alertd",   QS_P_ALERTD,   250,                   {0}, 0, 0, 0, 0 },
+    { "sensord",  QS_P_SENSORD,  300,                   {0}, 0, 0, 0, 0 },
+    { "aid",      QS_P_AID,      10000,                 {0}, 0, 0, 0, 0 },
+    { "telemd",   QS_P_TELEMD,   1000,                  {0}, 0, 0, 0, 0 },
 };
 #define NKIDS (int)(sizeof kids / sizeof kids[0])
 
 static struct qs_shared *shm;
+static struct qs_ai_shared *ext;     /* /qs_ai: pids for /dev/quakestop/ctl */
 /* After a restart, give the others time to recover: a frozen vehicled also
  * stalls smrmd (it waits for vehicled's reply), which must not count. */
 static uint64_t settle_until_ms;
@@ -65,7 +67,8 @@ static void start(struct child *k)
     }
     k->pid = pid;
     k->started_ms = qs_now_ms();
-    printf("superd: started %s (pid %d)\n", k->name, (int)pid);
+    if (ext) ext->pid[k->proc] = pid;
+    qs_log("superd: started %s (pid %d)\n", k->name, (int)pid);
 }
 
 static void restart(struct child *k, const char *why)
@@ -76,7 +79,7 @@ static void restart(struct child *k, const char *why)
     qs_shm_write_end(shm);
     start(k);
     settle_until_ms = qs_now_ms() + SETTLE_MS;
-    printf("superd: RESTART %s (%s), restart #%u, spawn took %llu us\n", k->name, why,
+    qs_log("superd: RESTART %s (%s), restart #%u, spawn took %llu us\n", k->name, why,
            shm->restarts[k->proc], (unsigned long long)(qs_now_us() - t0));
 }
 
@@ -91,6 +94,7 @@ static char *dup_path(const char *dir, const char *name)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    qs_log_init("superd");
     const char *bindir = ".", *route = NULL, *pos = NULL, *kmh = NULL;
     int prio = 62, opt;
     while ((opt = getopt(argc, argv, "b:r:p:s:P:x:")) != -1) {
@@ -118,7 +122,9 @@ int main(int argc, char **argv)
     shm_unlink(QS_AI_SHM_NAME);
     shm = qs_shm_map(1);
     if (!shm) { perror("superd: shm"); return 1; }
-    if (!qs_ai_map(1)) perror("superd: /qs_ai");
+    ext = qs_ai_map(1);
+    if (!ext) perror("superd: /qs_ai");
+    else ext->pid[QS_P_SUPERD] = getpid();
     if (geteuid() == 0) {
         /* the daemons run as the normal user (see below): give them the memory */
         const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
@@ -145,7 +151,7 @@ int main(int argc, char **argv)
         k->argv[a] = NULL;
     }
 
-    printf("superd: supervising %d daemons, priority %d, heartbeat limit %d ms\n",
+    qs_log("superd: supervising %d daemons, priority %d, heartbeat limit %d ms\n",
            NKIDS, prio, QS_HEARTBEAT_LIMIT_MS);
     /* Least privilege: if started as root (needed only for telemd's
      * /dev/quakestop path), start telemd first, then drop root so every
@@ -153,15 +159,21 @@ int main(int argc, char **argv)
     if (geteuid() == 0) {
         for (int i = 0; i < NKIDS; i++)
             if (kids[i].proc == QS_P_TELEMD && !kids[i].disabled) { start(&kids[i]); usleep(100000); }
+        /* The one root privilege the daemons keep after root is dropped: locking
+           their memory in RAM (mlockall). Passed on to the daemons superd starts. */
+        if (procmgr_ability(0, PROCMGR_ADN_NONROOT | PROCMGR_AOP_ALLOW | PROCMGR_AOP_INHERIT_YES |
+                               PROCMGR_AID_MEM_LOCK, PROCMGR_AID_EOL) != EOK)
+            qs_log("superd: cannot keep the memory-lock ability for the daemons\n");
         const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
         if (setgid(sg ? (gid_t)atoi(sg) : 1000) == 0 && setuid(su ? (uid_t)atoi(su) : 1000) == 0)
-            printf("superd: dropped root, daemons run as uid %d\n", (int)getuid());
+            qs_log("superd: dropped root, daemons run as uid %d\n", (int)getuid());
     }
     for (int i = 0; i < NKIDS; i++) {
         if (kids[i].disabled || kids[i].pid) continue;
         start(&kids[i]);
         usleep(50000);           /* vehicled first, then smrmd, then the inputs */
     }
+    qs_harden("superd", prio, QS_ALLOW_SPAWN);
 
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
@@ -175,7 +187,7 @@ int main(int argc, char **argv)
            machine was paused (e.g. the VM was descheduled by the host). That is
            not a frozen daemon, so give everyone time to catch up. */
         if (last_loop_ms && now - last_loop_ms > STALL_MS) {
-            printf("superd: whole system paused for %llu ms (not a daemon fault), heartbeat checks wait %d ms\n",
+            qs_log("superd: whole system paused for %llu ms (not a daemon fault), heartbeat checks wait %d ms\n",
                    (unsigned long long)(now - last_loop_ms), SETTLE_MS);
             settle_until_ms = now + SETTLE_MS;
         }
@@ -190,11 +202,16 @@ int main(int argc, char **argv)
                 char why[64];
                 if (WIFSIGNALED(status)) snprintf(why, sizeof why, "killed by signal %d", WTERMSIG(status));
                 else snprintf(why, sizeof why, "exited with code %d", WEXITSTATUS(status));
-                printf("superd: %s (pid %d) %s\n", kids[i].name, (int)pid, why);
+                qs_log("superd: %s (pid %d) %s\n", kids[i].name, (int)pid, why);
                 kids[i].pid = 0;
+                if (kids[i].frozen) {               /* killed above for a missing heartbeat */
+                    kids[i].frozen = 0;
+                    restart(&kids[i], "frozen");
+                    continue;
+                }
                 if (now - kids[i].started_ms < 1000) {
                     /* crash loop (e.g. bad config): back off instead of spinning */
-                    printf("superd: %s died within 1 s of starting, retry in 500 ms\n", kids[i].name);
+                    qs_log("superd: %s died within 1 s of starting, retry in 500 ms\n", kids[i].name);
                     kids[i].started_ms = now;
                     continue;
                 }
@@ -207,15 +224,17 @@ int main(int argc, char **argv)
             struct child *k = &kids[i];
             if (k->disabled) continue;
             if (!k->pid) { if (now - k->started_ms > 500) restart(k, "not running"); continue; }
-            if (now - k->started_ms < GRACE_MS || now < settle_until_ms) continue;
+            if (k->frozen || now - k->started_ms < GRACE_MS || now < settle_until_ms) continue;
             uint64_t hb = shm->heartbeat_ms[k->proc];
             if (hb && now > hb && now - hb > (uint64_t)k->hb_limit_ms) {
-                printf("superd: %s FROZEN (no heartbeat for %llu ms) -> kill and restart\n",
+                qs_log("superd: %s FROZEN (no heartbeat for %llu ms) -> kill and restart\n",
                        k->name, (unsigned long long)(now - hb));
+                /* Never wait here for it to die: a starved low-priority process
+                   (e.g. aid under a CPU hog) can take seconds to finish exiting,
+                   and superd must keep watching everyone else meanwhile. The
+                   reaper above restarts it as soon as it is gone. */
                 kill(k->pid, SIGKILL);
-                waitpid(k->pid, &status, 0);
-                k->pid = 0;
-                restart(k, "frozen");
+                k->frozen = 1;
             }
         }
         shm->heartbeat_ms[QS_P_SUPERD] = now;

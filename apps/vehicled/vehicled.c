@@ -26,6 +26,7 @@ typedef union {
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);     /* print each line at once (logs, ssh) */
+    qs_log_init("vehicled");
     float speed_kmh = 60.0f, gap_s = 2.0f;
     double pos = 0.0;
     int prio = 60, opt;
@@ -53,7 +54,7 @@ int main(int argc, char **argv)
     if (shm->car_updated_ms && now - shm->car_updated_ms < 5000) {
         qs_vehicle_restore(&v, &shm->car);
         restored = 1;
-        printf("vehicled: restored car at %.1f m, %.1f km/h\n", v.car.pos_m, v.car.speed_mps * 3.6f);
+        qs_log("vehicled: restored car at %.1f m, %.1f km/h\n", v.car.pos_m, v.car.speed_mps * 3.6f);
     }
 
     name_attach_t *att = name_attach(NULL, QS_NAME_VEHICLED, 0);
@@ -67,7 +68,8 @@ int main(int argc, char **argv)
         last_cmd_ms = now;                /* ... and start the 200 ms timeout */
     }
     int degraded = 0;
-    printf("vehicled: ready (%s), %.0f km/h at %.0f m, priority %d\n",
+    qs_harden("vehicled", prio, 0);
+    qs_log("vehicled: ready (%s), %.0f km/h at %.0f m, priority %d\n",
            QS_NAME_VEHICLED, v.car.speed_mps * 3.6f, v.car.pos_m, prio);
 
     for (;;) {
@@ -82,7 +84,7 @@ int main(int argc, char **argv)
             int timed_out = last_cmd_ms && now - last_cmd_ms > QS_CMD_TIMEOUT_MS;
             if (timed_out != degraded) {
                 degraded = timed_out;
-                printf("vehicled: %s\n", degraded
+                qs_log("vehicled: %s\n", degraded
                        ? "NO COMMANDS for 200 ms -> safe braking 2.0 m/s^2, hazards on"
                        : "commands back -> normal control");
             }
@@ -100,7 +102,7 @@ int main(int argc, char **argv)
 
             if (now - last_print >= 500) {
                 last_print = now;
-                printf("car: pos %7.1f m  speed %5.1f km/h  accel %5.2f  hazards %d  follower gap %5.1f m%s\n",
+                qs_log("car: pos %7.1f m  speed %5.1f km/h  accel %5.2f  hazards %d  follower gap %5.1f m%s\n",
                        v.car.pos_m, v.car.speed_mps * 3.6f, v.car.accel_mps2, v.car.hazards,
                        v.car.pos_m - v.car.follower_pos_m - 4.5, degraded ? "  [DEGRADED]" : "");
             }

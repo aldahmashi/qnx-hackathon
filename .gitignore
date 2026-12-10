@@ -27,5 +27,6 @@ Thumbs.db
 tools/.inject_seq
 tools/.qnx_offset
 evidence/trace_warning.txt
-evidence/trace_pids_all.txt
+evidence/trace_pids_all*.txt
 tools/ai/data/
+evidence/trace_warning_hog.txt
