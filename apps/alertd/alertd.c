@@ -8,8 +8,10 @@
  *   and plausibility (values inside physical ranges).
  * - Forwards accepted warnings to smrmd by QNX message passing (MsgSend),
  *   counts accepts/rejects in shared memory /qs_state, logs every reject.
+ * - Senders QS_PEER_ID_MIN..QS_PEER_ID_MAX are other QuakeStop cars (W2):
+ *   the same checks apply, and smrmd counts them as the peer vote only.
  *
- * Usage: alertd [-p port] [-a approved_ids e.g. 1,7] [-P prio]
+ * Usage: alertd [-p port] [-a approved_ids, default 1,101,102,103] [-P prio]
  */
 #include <stdlib.h>
 #include <netinet/in.h>
@@ -91,7 +93,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);     /* print each line at once (logs, ssh) */
     qs_log_init("alertd");
     int port = QS_PORT_ALERT, prio = 50, opt;
-    parse_approved("1");
+    parse_approved("1,101,102,103");      /* official network + three peer cars */
     while ((opt = getopt(argc, argv, "p:a:P:")) != -1) {
         switch (opt) {
         case 'p': port = atoi(optarg); break;
@@ -152,6 +154,7 @@ int main(int argc, char **argv)
 
         struct qs_msg_alert m = {
             .type = QS_MSG_ALERT, .cancel = a->cancel, .event_id = a->event_id,
+            .peer = a->source_id >= QS_PEER_ID_MIN && a->source_id <= QS_PEER_ID_MAX,
             .recv_ms = now, .origin_ms = a->origin_ms,
             .magnitude = a->magnitude, .pred_intensity = a->pred_intensity,
             .epi_lat = a->epi_lat, .epi_lon = a->epi_lon,
@@ -166,8 +169,8 @@ int main(int argc, char **argv)
                 fprintf(stderr, "alertd: cannot reach smrmd: %s\n", strerror(errno));
         }
         /* log only after forwarding: logging is a message to the file system, keep it off the safety path */
-        qs_log("alertd: ACCEPT src %u seq %u event %u%s, age %llu ms\n",
-               a->source_id, a->seq, a->event_id, a->cancel ? " CANCEL" : "",
+        qs_log("alertd: ACCEPT %s %u seq %u event %u%s, age %llu ms\n",
+               m.peer ? "peer car" : "src", a->source_id, a->seq, a->event_id, a->cancel ? " CANCEL" : "",
                (unsigned long long)(now > a->issued_ms ? now - a->issued_ms : 0));
 
         qs_shm_write_begin(shm);

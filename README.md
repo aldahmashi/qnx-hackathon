@@ -16,7 +16,7 @@ QuakeStop is a safety layer that sits between the driving system and the car's s
 1. **Checks the warning** (approved sender, not stale, not a replay, plausible values) and turns on the hazard lights within one control tick.
 2. **Slows gently** at a rate the car behind can match, and never speeds up.
 3. **Picks where to stop**, using a map of the road. It never stops on or under a bridge or overpass, in a tunnel or its mouth, or near a junction. On a bridge it drives off only if there is time and no shaking yet; otherwise it crawls and stops. In a tunnel it continues to the exit and goes 100 m past the mouth.
-4. **Stops only when 2 of 3 sources agree** (official warning, roadside station, the car's own motion sensor). A single unconfirmed warning gives a slow-down, then cancels itself.
+4. **Stops only when 2 of 3 sources agree** (official warning, roadside station or another QuakeStop car, the car's own motion sensor). A single unconfirmed warning gives a slow-down, then cancels itself.
    An **on-board AI** tells an earthquake from a pothole, speed bump or hard braking, so the car's own sensor votes only for real earthquakes. It was trained only on physics-based synthetic data, and it recognised **36 of 36 real earthquake records** it had never seen.
 5. **Holds** the car (parking brake, doors unlocked) until the shaking ends, then crawls on.
 
@@ -151,6 +151,25 @@ The car's own motion sensor is the only source that works with no warning networ
 
 How we got here, honestly: the first model recognised 33 of 36 real records. All three misses were dominated by slow 0.4–1.2 Hz shaking, typical of distant quakes on soft soil, which the generator did not produce. We added far-field and basin cases to the *generator* (physics, not the records) and retrained. Our whole-event test then exposed a second gap: windows of plain driving were missing from training, so 40–70% of road events were called earthquakes at some point; adding those windows to the training set fixed it.
 
+## Fleet: every QuakeStop car is a seismometer
+
+Official networks need time to locate a quake, so cars near the epicentre get no warning at all (the blind zone). But every QuakeStop car already has a motion sensor and an AI that tells an earthquake from the road. When `aid` confirms an earthquake from its own sensor, it sends a **peer warning** to other cars (the same 80-byte warning packet, with its car id as the sender). The S-wave travels at about 3.5 km/s, so cars further out get seconds of notice.
+
+- `alertd` checks peer warnings like any other: approved car id (101–103 in the demo), fresh, not a replay, plausible.
+- A peer warning counts as the **roadside/peer vote, never the official one**. On its own it only slows the car (WARN: hazards, 30 km/h, do not enter bridges or tunnels; it cancels itself after 15 s). The car stops when a second source agrees, usually its own sensor once the shaking arrives. One faulty or hostile car can slow others down, but it cannot stop them.
+- Live on QNX: car 101's warning → WARN, first safety command in 244 µs; own shaking 6 s later → `aid` confirms and **sends its own peer warning as car 100** → 2 of 3 → stop at a kerb spot from 30 km/h.
+
+**Fleet study on QNX** (`qs_sim -F`, `evidence/fleet_study.txt`). The warning a car gets from the fleet when there is no official warning (median):
+
+| distance from epicentre | 0.01 cars/km² | 0.1 cars/km² | 1 car/km² |
+|---|---|---|---|
+| 10 km | 0.0 s | 0.1 s | 0.4 s |
+| 20 km | 2.1 s | 3.0 s | 3.3 s |
+| 30 km | 4.9 s | 5.8 s | 6.1 s |
+| 40 km | 7.8 s | 8.7 s | 9.0 s |
+
+Re-running 500 blind-zone scenarios (car 8–40 km from the epicentre, no official warning) through the same decision code: with the fleet, the car is slowed **from 65 km/h to 40 km/h on average when strong shaking reaches it** (62% less kinetic energy) and stops 2.4 s sooner after the shaking starts. Bad-place stops drop only a little (10.6% → 8.6%), because a peer warning alone never stops the car. Cars within about 8 km of the epicentre cannot be helped: the wave covers that distance while the first car's AI confirms.
+
 ## Build and run
 
 Tested on **QNX SDP 8.0** with the official **QEMU x86_64 quick start image**, built from Ubuntu 24.04 (WSL2) with `qcc`. Environment setup: [docs/SETUP_NOTES.md](docs/SETUP_NOTES.md).
@@ -172,6 +191,7 @@ tools/dashboard.py -r assets/maps/baybridge.route --bind 0.0.0.0   # terminal 3,
 tools/inject_alerts.py valid --eta 10               # an earthquake warning, S-wave in 10 s
 tools/inject_shake.py --s-at 1                      # the car's own sensor feels the shaking
 tools/inject_alerts.py all                          # fake / stale / replay / garbage tests
+tools/inject_alerts.py peer                         # another QuakeStop car (id 101) felt a quake
 tools/inject_shake.py --event pothole --amp 0.4     # the AI says "road": no stop
 tools/inject_shake.py --replay tools/ai/data/openeew/oaxaca2020_015.csv --peak 0.3   # a real quake
 scripts/qs-restart.sh city.route 300 60             # restart QuakeStop on QNX (route, position, km/h)
@@ -210,6 +230,7 @@ docs/            design, architecture, plan, setup notes
 - Shaking input is replayed into the car's sensor input: synthetic events or real earthquake records (OpenEEW). No physical sensor is attached.
 - The AI is trained only on synthetic data. The real test records come from sensors far from the epicentres (weak shaking, rescaled; the features ignore scale) and from three earthquakes in one region. Hard braking is the hardest road case (1.2%); a real car could also subtract its own known braking from the sensor signal.
 - Warnings are authenticated by an approved-sender list, freshness and replay checks; message signatures are not implemented yet (field reserved).
+- The fleet is simulated: in the demo the host stands in for the other cars (it sends car 101's warning and receives ours). The fleet study assumes a shallow quake, a constant S-wave speed and cars spread at random.
 
 ## Team
 - **Nasser (aldahmashi):** AI, tools, video

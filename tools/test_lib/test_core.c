@@ -383,6 +383,46 @@ static void test_route_file(void)
     CHECK(qs_route_no_stop(&r, 300) == NULL, "city street at 300 m should allow stopping");
 }
 
+static void test_peer_warning(void)
+{
+    printf("P1: peer car warning -> WARN only, never a stop alone; WARN held %d s, then cancel\n",
+           QS_PEER_HOLD_MS / 1000);
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.0f);
+    struct qs_msg_alert a = { .type = QS_MSG_ALERT, .peer = 1, .event_id = 1, .recv_ms = r.now,
+                              .origin_ms = r.now, .pred_intensity = 5.2f, .s_arrival_abs_ms = r.now };
+    qs_core_on_alert(&r.core, &a, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_WARN, "state %s, want WARN", qs_state_name(r.core.dec.state));
+    CHECK(r.core.dec.reason == QS_R_PEER_WARNING, "reason %u, want peer warning", r.core.dec.reason);
+    CHECK(r.core.dec.vote_ms[QS_SRC_OFFICIAL] == 0, "a peer must never give the official vote");
+    tick(&r, 1000);  /* 10 s: still WARN (peer hold), not stopped */
+    CHECK(r.core.dec.state == QS_ST_WARN, "state %s after 10 s, want WARN", qs_state_name(r.core.dec.state));
+    CHECK(r.v.car.speed_mps > 1.0f, "car stopped on a peer warning alone");
+    tick(&r, 600);   /* 16 s: hold over, no confirmation -> cancel */
+    CHECK(r.core.dec.state == QS_ST_NORMAL, "state %s after 16 s, want NORMAL", qs_state_name(r.core.dec.state));
+
+    printf("P2: peer warning, own shaking 6 s later -> 2 of 3 -> stop, already slowed to 30 km/h\n");
+    setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.0f);
+    a.recv_ms = a.origin_ms = a.s_arrival_abs_ms = r.now;
+    qs_core_on_alert(&r.core, &a, r.now);
+    tick(&r, 600);
+    struct qs_msg_shake s = shake(r.now, 0.3f);
+    qs_core_on_shake(&r.core, &s, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING", qs_state_name(r.core.dec.state));
+    CHECK(r.core.dec.reason == QS_R_CONFIRMED_2OF3, "reason %u, want 2 of 3", r.core.dec.reason);
+    CHECK(r.v.car.speed_mps <= QS_WARN_SPEED_MPS + 0.5f, "speed %.1f km/h when shaking came, want <= 30",
+          r.v.car.speed_mps * 3.6f);
+
+    printf("P3: weak peer report (intensity 4.2) -> WARN but no vote\n");
+    setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.0f);
+    a.pred_intensity = 4.2f; a.recv_ms = a.origin_ms = a.s_arrival_abs_ms = r.now;
+    qs_core_on_alert(&r.core, &a, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_WARN, "state %s, want WARN", qs_state_name(r.core.dec.state));
+    CHECK(r.core.dec.vote_ms[QS_SRC_ROADSIDE] == 0, "weak peer report must not vote");
+}
+
 int main(void)
 {
     test_warn_then_confirm_stops();
@@ -398,6 +438,7 @@ int main(void)
     test_route_file();
     test_ai_gate();
     test_ai_model();
+    test_peer_warning();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL TESTS PASSED\n", failures);
     return failures ? 1 : 0;
 }

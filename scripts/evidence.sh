@@ -18,5 +18,12 @@ for ROUTE in city baybridge; do
         | tee "$OUT/summary_$ROUTE.txt"
     scp -q "$QNX_TARGET_HOST:/tmp/qs_$ROUTE.csv" "$OUT/results_$ROUTE.csv"
 done
+echo "== fleet study (W2): peer warnings from other QuakeStop cars, on QNX"
+{
+    ssh "$QNX_TARGET_HOST" "cd '$D/bin' && ./qs_sim -F -r ../assets/maps/city.route -n $RUNS -S $SEED"
+    echo; echo "Same blind-zone study on the Bay Bridge route (mostly bridge: a car on a long bridge"
+    echo "crawls and stops in lane by rule R3, so most stops there count as a bad place):"
+    ssh "$QNX_TARGET_HOST" "cd '$D/bin' && ./qs_sim -F -r ../assets/maps/baybridge.route -n $RUNS -S $SEED" | sed -n '/^2)/,$p'
+} | tee "$OUT/fleet_study.txt"
 ssh "$QNX_TARGET_HOST" "uname -a" > "$OUT/platform.txt"
-echo "Results in $OUT/ (summary_*.txt, results_*.csv, platform.txt)"
+echo "Results in $OUT/ (summary_*.txt, results_*.csv, fleet_study.txt, platform.txt)"

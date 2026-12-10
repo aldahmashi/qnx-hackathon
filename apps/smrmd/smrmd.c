@@ -31,7 +31,7 @@ static const char *reason_name(uint32_t r)
         "", "warning accepted", "confirmed 2 of 3", "own strong shaking",
         "official cancel", "no confirmation by ETA (cancel)", "car stopped",
         "shaking ended", "route clear", "stop before structure", "drive off bridge",
-        "crawl, stop in lane", "tunnel exit", "no spot in time" };
+        "crawl, stop in lane", "tunnel exit", "no spot in time", "peer car warning" };
     return r < QS_R_COUNT ? n[r] : "?";
 }
 
@@ -162,6 +162,11 @@ control_tick:;
             last_plan = core.plan;
         }
 
+        if (alert_to_log && last_alert.peer) {
+            qs_log("smrmd: PEER CAR warning: it felt intensity %.1f (counts as the peer vote; "
+                   "a stop still needs a second vote)\n", last_alert.pred_intensity);
+            alert_to_log = 0;
+        }
         if (alert_to_log) {                   /* logging off the safety path */
             qs_log("smrmd: warning event %u M%.1f intensity %.1f, S-wave in %.1f s%s\n",
                    last_alert.event_id, last_alert.magnitude, last_alert.pred_intensity,

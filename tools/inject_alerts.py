@@ -10,6 +10,7 @@ Examples (run on the WSL2 host):
     tools/inject_alerts.py fake                  # unapproved sender -> REJECT
     tools/inject_alerts.py garbage               # wrong magic      -> REJECT
     tools/inject_alerts.py all                   # every case, in order
+    tools/inject_alerts.py peer                  # another QuakeStop car (id 101) felt a quake
 
 The QNX address is found from `ssh -G qnx` unless --host is given.
 The QNX VM clock drifts from the host clock (no time sync on the VM), so the
@@ -75,7 +76,7 @@ def next_seq():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('case', choices=['valid', 'cancel', 'stale', 'replay', 'fake', 'garbage', 'all'])
+    ap.add_argument('case', choices=['valid', 'cancel', 'stale', 'replay', 'fake', 'garbage', 'all', 'peer'])
     ap.add_argument('--host', help='QNX IP address (default: from ssh config "qnx")')
     ap.add_argument('--port', type=int, default=w.PORT_ALERT)
     ap.add_argument('--event', type=int, default=1, help='event id')
@@ -125,6 +126,12 @@ def main():
             send('replay#2', pkt)
         elif c == 'fake':
             send('fake', alert(source_id=999))
+        elif c == 'peer':
+            # like aid's peer warning: the car felt it just now, measured intensity, no ETA
+            now = w.now_ms(a.offset_ms)
+            send('peer', alert(source_id=101 if a.source == w.SRC_OFFICIAL else a.source,
+                               issued_ms=now, origin_ms=now - 2300, magnitude=0.0,
+                               s_arrival_ms=0))
         elif c == 'garbage':
             send('garbage', b'\x00' * w.ALERT.size)
         time.sleep(0.3)

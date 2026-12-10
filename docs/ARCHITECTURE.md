@@ -31,9 +31,9 @@ Full design and reasoning: [QUAKESTOP_DESIGN.md](QUAKESTOP_DESIGN.md). This page
 | `superd` | 62 | Create `/qs_state` and `/qs_ai` (pids for `/ctl`), spawn in order, restart on child exit (crash-loop back-off), freeze detection via heartbeats. If started with sudo: starts `telemd`, hands the shared memory to the user, grants only the memory-lock ability, drops root | child exits (`waitpid`), `/qs_state` | stdout log |
 | `vehicled` | 60 | Car + follower physics, braking limits, **200 ms timeout rule**, the only actor on speed | `smrmd` (MsgSend `QS_MSG_CMD`) | `/qs_state` |
 | `smrmd` | 55 | Decision core: state machine, stop-place rules, voting. Runs a tick at once when a warning arrives. Logs only after the command is sent | `alertd`, `sensord`, `aid`, timer pulse | `vehicled`, `/qs_state` |
-| `alertd` | 50 | UDP warnings → F1 checks (source, fresh, new, sensible) → accepted alerts | UDP :47001 | `smrmd` |
+| `alertd` | 50 | UDP warnings → F1 checks (source, fresh, new, sensible) → accepted alerts; senders 100–199 are peer cars (peer vote only) | UDP :47001 | `smrmd` |
 | `sensord` | 45 | Shaking samples → level, stale detection; own-IMU samples → `/qs_ai` + pulse to `aid` (never blocks) | UDP :47002 | `smrmd`, `/qs_ai`, `aid` (pulse at prio 10) |
-| `aid` | 10 | AI: quake vs road (15 features → 16 → 1 network, weights as C arrays), smoothed 2 s rule, keep-alive every 0.5 s. `smrmd` uses the plain rule if `aid` is silent for 3 s | pulse + `/qs_ai` | `smrmd` (QS_MSG_AI), `/qs_ai` status |
+| `aid` | 10 | AI: quake vs road (15 features → 16 → 1 network, weights as C arrays), smoothed 2 s rule, keep-alive every 0.5 s. `smrmd` uses the plain rule if `aid` is silent for 3 s. On a confirmed quake it sends a peer warning to the fleet | pulse + `/qs_ai` | `smrmd` (QS_MSG_AI), `/qs_ai` status, UDP :47011 (fleet) |
 | `telemd` | 20 | `/qs_state` → JSON lines for the dashboard (20 Hz); resource manager `/dev/quakestop/status` and `/dev/quakestop/ctl` (fault injection, starts `cpuhog`) (registers as root, then drops to the user) | `/qs_state` (read-only) | UDP :47010 to host |
 | `qs_sim` | n/a | Batch evidence runs, faster than real time (random scenarios from a fixed seed, 3 policies) | route file | summary + CSV |
 

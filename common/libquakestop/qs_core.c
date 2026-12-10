@@ -45,8 +45,30 @@ void qs_core_init(struct qs_core *c, const struct qs_route *route, uint32_t poli
     c->own_ai_ok = 1;          /* no AI running = raw strong-shaking rule only */
 }
 
+/* A warning from another QuakeStop car (W2): it felt the shaking and its AI
+ * confirmed it. It is the roadside/peer vote, never the official one, so a
+ * single car can make others slow down (WARN) but never stop them alone. */
+static void on_peer(struct qs_core *c, const struct qs_msg_alert *a, uint64_t now)
+{
+    if (a->cancel || a->pred_intensity < QS_INTENSITY_WARN) return;   /* peers cannot cancel */
+    c->peer_warnings++;
+    if (a->pred_intensity >= QS_INTENSITY_STOP)
+        c->dec.vote_ms[QS_SRC_ROADSIDE] = now;
+    /* where the quake is, is unknown: assume the shaking can come soon */
+    uint64_t eta = now + QS_PEER_ETA_MS;
+    if (c->dec.s_arrival_abs_ms == 0 || eta < c->dec.s_arrival_abs_ms)
+        c->dec.s_arrival_abs_ms = eta;
+    c->peer_until_ms = now + QS_PEER_HOLD_MS;
+    if (c->dec.state == QS_ST_NORMAL || c->dec.state == QS_ST_CANCEL ||
+        c->dec.state == QS_ST_RESUME) {
+        if (!c->dec.pred_intensity) c->dec.pred_intensity = a->pred_intensity;
+        set_state(c, QS_ST_WARN, QS_R_PEER_WARNING, now);
+    }
+}
+
 void qs_core_on_alert(struct qs_core *c, const struct qs_msg_alert *a, uint64_t now)
 {
+    if (a->peer) { on_peer(c, a, now); return; }
     if (a->cancel) {
         if (a->event_id == c->dec.event_id &&
             (c->dec.state == QS_ST_WARN || c->dec.state == QS_ST_STOPPING)) {
@@ -259,7 +281,8 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
             set_state(c, QS_ST_STOPPING, nvotes >= 2 ? QS_R_CONFIRMED_2OF3
                                                      : QS_R_OWN_STRONG_SHAKING, now);
             c->dec.stop_target_m = plan_stop(c, car, now);
-        } else if (c->dec.s_arrival_abs_ms && now > c->dec.s_arrival_abs_ms + QS_CANCEL_MARGIN_MS) {
+        } else if (c->dec.s_arrival_abs_ms && now > c->dec.s_arrival_abs_ms + QS_CANCEL_MARGIN_MS &&
+                   now > c->peer_until_ms) {
             set_state(c, QS_ST_CANCEL, QS_R_CANCEL_TIMEOUT, now);
         }
         break;
@@ -297,6 +320,8 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
     case QS_ST_CANCEL:
         memset(c->dec.vote_ms, 0, sizeof c->dec.vote_ms);
         c->dec.s_arrival_abs_ms = 0;
+        c->dec.pred_intensity = 0;
+        c->peer_until_ms = 0;
         c->dec.stop_target_m = -1.0;
         set_state(c, QS_ST_NORMAL, QS_R_CANCEL_TIMEOUT, now);
         break;

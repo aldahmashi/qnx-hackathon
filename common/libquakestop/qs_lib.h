@@ -102,6 +102,8 @@ struct qs_core {
     uint64_t last_ai_ms;             /* 0 = no AI heard; silent > QS_AI_STALE_MS = no AI */
     uint32_t ai_blocked;             /* strong own shaking the AI kept from voting */
     uint32_t plan;                   /* enum qs_plan, set when STOPPING starts */
+    uint64_t peer_until_ms;          /* peer warning keeps WARN until then   */
+    uint32_t peer_warnings;          /* accepted peer warnings (for logs)    */
 };
 
 void qs_core_init(struct qs_core *c, const struct qs_route *route, uint32_t policy);

@@ -10,7 +10,13 @@
  * Faster than real time: 10 ms steps, no sleeping. Plain C: builds for QNX
  * (apps/qs_sim) and for the host.
  *
+ * Fleet study (W2, -F): every QuakeStop car is a seismometer. A car whose AI
+ * confirms an earthquake warns the others (peer warning). -F prints how much
+ * warning time that gives a car with no official warning, by distance and
+ * fleet density, then re-runs blind-zone scenarios with and without it.
+ *
  * Usage: qs_sim [-r route] [-n runs] [-S seed] [-o results.csv] [-v]
+ *        qs_sim -F [-r route] [-n runs] [-S seed] [-D densities, e.g. 0.01,0.1,1,10]
  */
 #include <math.h>
 #include <stdio.h>
@@ -41,6 +47,7 @@ struct scenario {
     uint32_t eta_ms;         /* warning -> S-wave arrival                    */
     int      roadside;       /* roadside station confirms                   */
     uint32_t roadside_ms;    /* when                                        */
+    int      peer;           /* fleet study: a peer warning comes first      */
 };
 
 struct result {
@@ -53,6 +60,8 @@ struct result {
     float    max_decel;
     uint32_t plan;
     uint64_t sim_ms;         /* simulated time of this run */
+    float    kmh_at_s;       /* speed when strong shaking started            */
+    float    stop_after_s;   /* seconds from strong shaking to standstill    */
 };
 
 static struct scenario draw(const struct qs_route *r)
@@ -66,6 +75,7 @@ static struct scenario draw(const struct qs_route *r)
     if (s.blind) s.eta_ms = 0;
     s.roadside = urand() < 0.7;
     s.roadside_ms = (uint32_t)uniform(500.0, 2500.0);
+    s.peer = 0;
     return s;
 }
 
@@ -86,10 +96,16 @@ static struct result run_one(const struct qs_route *route, uint32_t policy, cons
                                   .origin_ms = now - 2000, .magnitude = 7.0f,
                                   .pred_intensity = 5.5f, .s_arrival_abs_ms = s_arrival };
         qs_core_on_alert(&core, &a, now);
+    } else if (sc->peer) {   /* fleet: a car nearer the epicentre confirmed it; shaking in eta_ms */
+        struct qs_msg_alert a = { .type = QS_MSG_ALERT, .peer = 1, .event_id = 1, .recv_ms = now,
+                                  .origin_ms = now, .pred_intensity = 5.5f, .s_arrival_abs_ms = now };
+        qs_core_on_alert(&core, &a, now);
     }
     float prev_speed = v.car.speed_mps;
+    int seen_s = 0;
     for (; now - t0 < MAX_SIM_MS; now += DT_MS) {
         uint64_t t = now - t0;
+        if (!seen_s && now >= s_arrival) { seen_s = 1; res.kmh_at_s = v.car.speed_mps * 3.6f; }
         /* sensors report every 200 ms, like sensord */
         if (t % 200 == 0) {
             int shaking = now >= s_arrival && now < s_arrival + SHAKE_LEN_MS;
@@ -116,6 +132,7 @@ static struct result run_one(const struct qs_route *route, uint32_t policy, cons
         if (core.dec.state == QS_ST_HOLD && !res.stopped) {
             res.stopped = 1;
             res.stopped_before_s = now <= s_arrival;
+            res.stop_after_s = now > s_arrival ? (float)(now - s_arrival) / 1000.0f : 0.0f;
             res.stop_pos = v.car.pos_m;
             break;
         }
@@ -156,13 +173,127 @@ static void add(struct totals *t, const struct result *r)
 
 static double pct(int a, int n) { return n ? 100.0 * a / n : 0.0; }
 
+/* ---------------- fleet study (W2) ---------------- */
+#define FLEET_DETECT_S  ((QS_AI_CONFIRM_MS + QS_AI_EVAL_MS) / 1000.0 + 0.1)  /* AI confirm + 1 eval + network */
+
+/* Distance (km) from the epicentre to the nearest fleet car, cars spread at
+ * `rho` per km^2 (Poisson): P(r_min > x) = exp(-rho * pi * x^2). */
+static double nearest_car_km(double rho, double u)
+{
+    if (u < 1e-12) u = 1e-12;
+    return sqrt(-log(u) / (rho * M_PI));
+}
+
+/* Warning time (s) a car at r_km gets from the fleet: the S-wave reaches the
+ * nearest car first, its AI confirms, then the wave still has to travel to us. */
+static double fleet_lead_s(double r_km, double rho, double u)
+{
+    double rmin = nearest_car_km(rho, u);
+    if (rmin > r_km) rmin = r_km;                 /* we are a fleet car ourselves */
+    return (r_km - rmin) / QS_S_WAVE_KMPS - FLEET_DETECT_S;
+}
+
+static int cmp_double(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+static int fleet_study(const struct qs_route *route, int n, uint64_t seed, const char *dens_list)
+{
+    double dens[8];
+    int nd = 0;
+    char buf[128];
+    snprintf(buf, sizeof buf, "%s", dens_list);
+    for (char *t = strtok(buf, ","); t && nd < 8; t = strtok(NULL, ",")) dens[nd++] = atof(t);
+    static const double dist[] = { 5, 10, 15, 20, 30, 40, 60 };
+    const int ndist = (int)(sizeof dist / sizeof dist[0]);
+    enum { MC = 20000 };
+    static double leads[MC];
+
+    printf("QuakeStop fleet study: every QuakeStop car is a seismometer (seed %llu)\n",
+           (unsigned long long)seed);
+    printf("A car that feels strong shaking and whose AI confirms an earthquake sends a peer warning.\n"
+           "Model: S-wave %.1f km/s; peer warning ready %.1f s after the S-wave reaches the first car\n"
+           "(AI confirmation %d ms + one evaluation + 0.1 s network); fleet cars spread at random\n"
+           "(Poisson) at the given density. Distances are epicentral, shallow quake.\n\n",
+           QS_S_WAVE_KMPS, FLEET_DETECT_S, QS_AI_CONFIRM_MS);
+
+    rng_state = seed ? seed : 1;
+    printf("1) Warning time from the fleet before strong shaking: median s (share of quakes with >= 3 s)\n");
+    printf("%-14s", "distance");
+    for (int d = 0; d < nd; d++) printf("   %6g cars/km2", dens[d]);
+    printf("\n");
+    for (int i = 0; i < ndist; i++) {
+        printf("%5.0f km      ", dist[i]);
+        for (int d = 0; d < nd; d++) {
+            int ok3 = 0;
+            for (int k = 0; k < MC; k++) {
+                leads[k] = fleet_lead_s(dist[i], dens[d], urand());
+                ok3 += leads[k] >= 3.0;
+            }
+            qsort(leads, MC, sizeof leads[0], cmp_double);
+            double med = leads[MC / 2];
+            printf("   %5.1f s (%3.0f%%)  ", med > 0 ? med : 0.0, 100.0 * ok3 / MC);
+        }
+        printf("\n");
+    }
+    printf("Even a dense fleet cannot warn cars within ~%.0f km: the S-wave travels that far while the\n"
+           "first car's AI confirms. Further out, every 3.5 km adds about 1 s of warning.\n\n",
+           QS_S_WAVE_KMPS * FLEET_DETECT_S);
+
+    /* 2) closed loop: blind-zone scenarios through the real decision code */
+    printf("2) Blind-zone runs (no official warning), QuakeStop policy, the SAME decision code as the car:\n"
+           "   %d scenarios; car %d-%d km from the epicentre; without fleet the shaking is the first sign.\n",
+           n, 8, 40);
+    printf("%-16s %7s %8s %13s %13s %10s %9s %8s\n", "fleet", "warned", "median", "speed when",
+           "stopped", "bad place", "rear-end", "max dec");
+    printf("%-16s %7s %8s %13s %13s %10s %9s %8s\n", "", "", "warning", "shaking began",
+           "after shaking", "", "", "m/s^2");
+    for (int d = -1; d < nd; d++) {
+        rng_state = (seed ? seed : 1) + 7;       /* same scenarios for every density */
+        struct totals t;
+        memset(&t, 0, sizeof t);
+        int warned = 0, nl = 0;
+        double kmh_sum = 0, stop_sum = 0;
+        for (int i = 0; i < n; i++) {
+            struct scenario sc = draw(route);
+            double r_km = uniform(8.0, 40.0), u = urand();   /* drawn every time: same scenarios */
+            double lead = d >= 0 ? fleet_lead_s(r_km, dens[d], u) : 0.0;
+            sc.blind = 1;
+            sc.roadside = 0;
+            sc.peer = lead > 0.0;
+            sc.eta_ms = sc.peer ? (uint32_t)(lead * 1000.0) : 0;
+            if (sc.peer) { warned++; if (nl < MC) leads[nl++] = lead; }
+            struct result r = run_one(route, QS_POL_QUAKESTOP, &sc);
+            add(&t, &r);
+            kmh_sum += r.kmh_at_s;
+            stop_sum += r.stop_after_s;
+        }
+        double med = 0;
+        if (nl) { qsort(leads, (size_t)nl, sizeof leads[0], cmp_double); med = leads[nl / 2]; }
+        char name[32];
+        if (d < 0) snprintf(name, sizeof name, "none (today)");
+        else snprintf(name, sizeof name, "%g cars/km2", dens[d]);
+        printf("%-16s %6.1f%% %6.1f s %8.0f km/h %10.1f s %9.1f%% %8.1f%% %8.2f\n", name, pct(warned, n), med,
+               kmh_sum / n, stop_sum / n, pct(t.bad_place, t.runs), pct(t.rear_end, t.runs), t.max_decel);
+    }
+    printf("(warned = got a peer warning before the shaking; speed and stop time are averages over all\n"
+           " runs; bad place = stopped on/under a bridge or overpass, in a tunnel or its mouth, or near a\n"
+           " junction)\n");
+    printf("A peer warning alone only slows the car (WARN, 30 km/h, no entering bridges or tunnels);\n"
+           "it stops when its own sensor confirms (peer + own = 2 of 3).\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *route_path = NULL, *csv_path = NULL;
     int n = 500, verbose = 0, opt;
     uint64_t seed = 20261210;
-    int trace_run = -1;
-    while ((opt = getopt(argc, argv, "r:n:S:o:vi:")) != -1) {
+    int trace_run = -1, fleet = 0;
+    const char *dens = "0.01,0.1,1,10";
+    while ((opt = getopt(argc, argv, "r:n:S:o:vi:FD:")) != -1) {
         switch (opt) {
         case 'r': route_path = optarg; break;
         case 'n': n = atoi(optarg); break;
@@ -170,8 +301,10 @@ int main(int argc, char **argv)
         case 'o': csv_path = optarg; break;
         case 'v': verbose = 1; break;
         case 'i': trace_run = atoi(optarg); break;
+        case 'F': fleet = 1; break;
+        case 'D': dens = optarg; break;
         default:
-            fprintf(stderr, "usage: %s [-r route] [-n runs] [-S seed] [-o results.csv] [-v]\n", argv[0]);
+            fprintf(stderr, "usage: %s [-r route] [-n runs] [-S seed] [-o results.csv] [-v] [-F [-D densities]]\n", argv[0]);
             return 1;
         }
     }
@@ -182,6 +315,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "qs_sim: no -r route given, using a plain straight road\n");
         qs_route_straight(&route, 10000.0);
     }
+    if (fleet) return fleet_study(&route, n, seed, dens);
 
     FILE *csv = csv_path ? fopen(csv_path, "w") : NULL;
     if (csv_path && !csv) { perror(csv_path); return 1; }

@@ -21,6 +21,8 @@
 #define QS_PORT_ALERT         47001   /* host -> alertd   : struct qs_alert   */
 #define QS_PORT_SHAKE         47002   /* host -> sensord  : struct qs_shake   */
 #define QS_PORT_TELEM         47010   /* telemd -> host   : JSON lines        */
+#define QS_PORT_FLEET         47011   /* aid -> other cars: peer warning (a struct qs_alert);
+                                         in the demo the host dashboard listens here */
 
 /* ---------- QNX names ---------- */
 #define QS_NAME_SMRMD         "quakestop/smrmd"     /* name_attach() names */
@@ -35,6 +37,8 @@
 #define QS_ALERT_MAX_AGE_MS   2000    /* alertd: older warning = stale         */
 #define QS_VOTE_WINDOW_MS     10000   /* a vote stays valid this long          */
 #define QS_CANCEL_MARGIN_MS   5000    /* no confirmation by ETA + margin -> cancel */
+#define QS_PEER_ETA_MS        3000    /* peer warning: assume shaking can arrive this soon */
+#define QS_PEER_HOLD_MS       15000   /* peer warning: stay in WARN this long without confirmation */
 
 /* ---------- Driving limits (design §7.3) ---------- */
 #define QS_DECEL_GENTLE       2.0f    /* m/s^2                                 */
@@ -56,7 +60,8 @@
 
 struct __attribute__((packed)) qs_alert {
     uint32_t magic;          /* QS_ALERT_MAGIC                              */
-    uint16_t source_id;      /* must be on the approved list                */
+    uint16_t source_id;      /* must be on the approved list; 1 = official,
+                                QS_PEER_ID_MIN.. = another QuakeStop car     */
     uint8_t  cancel;         /* 1 = official cancel of event_id             */
     uint8_t  reserved;
     uint32_t seq;            /* must increase per source; repeat = replay   */
@@ -72,6 +77,12 @@ struct __attribute__((packed)) qs_alert {
     uint8_t  mac[16];        /* optional signature (Could)                  */
 };
 _Static_assert(sizeof(struct qs_alert) == 80, "qs_alert wire format changed");
+/* Peer warning (W2): a QuakeStop car whose AI confirmed an earthquake from its
+ * own sensor sends a qs_alert with its car id as source_id, origin_ms = when it
+ * felt the shaking, pred_intensity = what it measured. It counts as the
+ * roadside/peer vote, never as the official one. */
+#define QS_PEER_ID_MIN        100
+#define QS_PEER_ID_MAX        199
 /* Python: struct.Struct('<IHBBIIQQddfffI16s') */
 
 #define QS_SHAKE_SAMPLES      20      /* 20 samples per packet (e.g. 100 Hz -> 5 packets/s) */
@@ -130,6 +141,7 @@ enum qs_reason {
     QS_R_CANCEL_MSG, QS_R_CANCEL_TIMEOUT, QS_R_STOPPED, QS_R_SHAKING_ENDED,
     QS_R_ROUTE_CLEAR, QS_R_STOP_BEFORE_STRUCTURE, QS_R_DRIVE_OFF_BRIDGE,
     QS_R_CRAWL_STOP_IN_LANE, QS_R_TUNNEL_EXIT, QS_R_NO_SPOT_IN_TIME,
+    QS_R_PEER_WARNING,
     QS_R_COUNT
 };
 
@@ -156,7 +168,8 @@ enum qs_msg_type {
 
 struct qs_msg_alert {
     uint16_t type;           /* QS_MSG_ALERT                                */
-    uint16_t cancel;
+    uint8_t  cancel;
+    uint8_t  peer;           /* 1 = from another QuakeStop car (W2)         */
     uint32_t event_id;
     uint64_t recv_ms;        /* QNX time alertd received it (for timing)    */
     uint64_t origin_ms;

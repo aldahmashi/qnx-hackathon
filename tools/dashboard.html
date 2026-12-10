@@ -152,7 +152,7 @@
     <div class="panel"><h2>Warning sources <small>2 of 3 needed to stop</small></h2>
       <div class="votes">
         <div class="vote" id="v0"><b>1</b>Official warning</div>
-        <div class="vote" id="v1"><b>2</b>Roadside station</div>
+        <div class="vote" id="v1"><b>2</b>Roadside station / peer car</div>
         <div class="vote" id="v2"><b>3</b>Own sensor (AI-checked)</div>
       </div>
       <div class="vote-sum" id="vote-sum">0 of 3 sources agree</div>
@@ -202,11 +202,11 @@ const STATE_HELP = { NORMAL:'driving normally', WARN:'warning: hazards on, gentl
   LEAVE_READY:'shaking over', RESUME:'careful crawl', CANCEL:'false alarm, back to normal' };
 const REASONS = ['', 'warning accepted', 'confirmed by 2 of 3 sources', 'own sensor: strong shaking',
   'official cancel', 'no confirmation by S-wave time: cancel', 'car stopped', 'shaking ended', 'route clear',
-  'stop before structure', 'drive off bridge', 'crawl, stop in lane', 'tunnel exit', 'no spot in time'];
+  'stop before structure', 'drive off bridge', 'crawl, stop in lane', 'tunnel exit', 'no spot in time', 'peer car warning'];
 const PRIO = { superd:62, vehicled:60, smrmd:55, alertd:50, sensord:45, aid:10, telemd:20 };
 const HB_LIMIT = { superd:50, vehicled:50, smrmd:50, alertd:250, sensord:300, aid:10000, telemd:1000 };
 const GROUPS = [['Earthquake', ['warning', 'quake', 'blind', 'real']], ['Road events (AI should say "road")', ['pothole', 'bump', 'braking']],
-  ['Security', ['attacks']], ['Faults (via /dev/quakestop/ctl)', ['kill_smrmd', 'freeze_veh', 'kill_aid', 'hog', 'quake_hog']], ['System', ['restart', 'restart1', 'restart2']]];
+  ['Fleet: every car is a seismometer', ['peer', 'peer_quake']], ['Security', ['attacks']], ['Faults (via /dev/quakestop/ctl)', ['kill_smrmd', 'freeze_veh', 'kill_aid', 'hog', 'quake_hog']], ['System', ['restart', 'restart1', 'restart2']]];
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -274,7 +274,7 @@ function deriveEvents(m) {
   if (p.state !== undefined && m.state !== p.state)
     addEvent('●', `${p.state} → ${m.state}: ${REASONS[m.reason] || STATE_HELP[m.state]}`, STATE_COL[m.state]);
   if (m.plan && m.plan !== '-' && m.plan !== p.plan) addEvent('⚑', `Plan: ${m.plan}` + (m.target >= 0 ? ` (stop at ${m.target.toFixed(0)} m)` : ''), css('--good-text'));
-  ['official warning', 'roadside station', 'own sensor'].forEach((n, i) => {
+  ['official warning', 'roadside / peer car', 'own sensor'].forEach((n, i) => {
     if (p.votes && m.votes[i] && !p.votes[i]) addEvent('✓', `Vote: ${n}`, css('--warning'));
   });
   if (m.ai && p.ai) {

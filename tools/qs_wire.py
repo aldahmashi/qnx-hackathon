@@ -11,6 +11,7 @@ PROTO_VERSION = 1
 PORT_ALERT = 47001
 PORT_SHAKE = 47002
 PORT_TELEM = 47010
+PORT_FLEET = 47011     # aid -> other cars: peer warning (struct qs_alert)
 
 ALERT_MAGIC = 0x31415351   # 'Q','S','A','1'
 SHAKE_MAGIC = 0x31485351   # 'Q','S','H','1'

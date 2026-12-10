@@ -121,6 +121,9 @@ def build_actions(route_file, start_pos):
         'pothole':    ('Pothole 0.4 g', [sh + ['--event', 'pothole', '--amp', '0.4', '--duration', '8', '--seed', '3']]),
         'bump':       ('Speed bump 0.3 g', [sh + ['--event', 'speed_bump', '--amp', '0.3', '--duration', '8', '--seed', '4']]),
         'braking':    ('Hard braking 0.4 g', [sh + ['--event', 'braking', '--amp', '0.4', '--duration', '8', '--seed', '5']]),
+        'peer':       ('Peer car 101 felt a quake (no official warning)', [al + ['peer']]),
+        'peer_quake': ('Peer car warning, own shaking 6 s later', [al + ['peer'],
+                                                                    sh + ['--s-at', '6', '--peak', '0.3']]),
         'attacks':    ('Fake / stale / replayed warnings', [al + ['all']]),
         # Faults go through QuakeStop's own resource manager /dev/quakestop/ctl
         # (telemd checks each command and never touches superd or itself).
@@ -238,6 +241,27 @@ def make_handler(route_json, actions):
     return H
 
 
+fleet = {'sent': 0, 'last': None}     # peer warnings this car sent (W2)
+
+
+def fleet_loop(port):
+    """aid's peer warnings to other QuakeStop cars. In the demo there is one car,
+    so the dashboard stands in for the fleet and shows what was sent."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(('0.0.0.0', port))
+    while True:
+        data, _ = s.recvfrom(4096)
+        if len(data) != w.ALERT.size:
+            continue
+        f = w.ALERT.unpack(data)
+        if f[0] != w.ALERT_MAGIC:
+            continue
+        with lock:
+            fleet['sent'] += 1
+            fleet['last'] = {'car': f[1], 'intensity': round(f[12], 1), 'rx': time.time()}
+        log('cmd', f'📡 this car warned the fleet: peer warning as car {f[1]}, measured intensity {f[12]:.1f}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('-r', '--route', default=os.path.join(HERE, '..', 'assets', 'maps', 'baybridge.route'))
@@ -256,6 +280,7 @@ def main():
         starts = [700, 150] if 'baybridge' in route['file'] else [300, 1000]
     actions = {} if a.no_actions else build_actions(route['file'], starts)
     threading.Thread(target=udp_loop, args=(a.udp,), daemon=True).start()
+    threading.Thread(target=fleet_loop, args=(w.PORT_FLEET,), daemon=True).start()
     if not a.no_console:
         threading.Thread(target=console_loop, daemon=True).start()
     srv = ThreadingHTTPServer((a.bind, a.http), make_handler(json.dumps(route).encode(), actions))

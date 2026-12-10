@@ -1,0 +1,49 @@
+QuakeStop fleet study: every QuakeStop car is a seismometer (seed 20261210)
+A car that feels strong shaking and whose AI confirms an earthquake sends a peer warning.
+Model: S-wave 3.5 km/s; peer warning ready 2.3 s after the S-wave reaches the first car
+(AI confirmation 2000 ms + one evaluation + 0.1 s network); fleet cars spread at random
+(Poisson) at the given density. Distances are epicentral, shallow quake.
+
+1) Warning time from the fleet before strong shaking: median s (share of quakes with >= 3 s)
+distance           0.01 cars/km2      0.1 cars/km2        1 cars/km2       10 cars/km2
+    5 km           0.0 s (  0%)       0.0 s (  0%)       0.0 s (  0%)       0.0 s (  0%)  
+   10 km           0.0 s (  0%)       0.1 s (  0%)       0.4 s (  0%)       0.5 s (  0%)  
+   15 km           0.6 s (  0%)       1.6 s (  0%)       1.9 s (  0%)       1.9 s (  0%)  
+   20 km           2.1 s (  7%)       3.0 s ( 48%)       3.3 s (100%)       3.4 s (100%)  
+   30 km           4.9 s ( 98%)       5.8 s (100%)       6.1 s (100%)       6.2 s (100%)  
+   40 km           7.8 s (100%)       8.7 s (100%)       9.0 s (100%)       9.1 s (100%)  
+   60 km          13.5 s (100%)      14.4 s (100%)      14.7 s (100%)      14.8 s (100%)  
+Even a dense fleet cannot warn cars within ~8 km: the S-wave travels that far while the
+first car's AI confirms. Further out, every 3.5 km adds about 1 s of warning.
+
+2) Blind-zone runs (no official warning), QuakeStop policy, the SAME decision code as the car:
+   500 scenarios; car 8-40 km from the epicentre; without fleet the shaking is the first sign.
+fleet             warned   median    speed when       stopped  bad place  rear-end  max dec
+                          warning shaking began after shaking                         m/s^2
+none (today)        0.0%    0.0 s       65 km/h       15.9 s      10.6%      0.0%     3.50
+0.01 cars/km2      86.8%    3.7 s       46 km/h       14.0 s       9.2%      0.0%     3.50
+0.1 cars/km2       95.4%    4.4 s       42 km/h       13.7 s       8.6%      0.0%     3.50
+1 cars/km2         98.4%    4.6 s       40 km/h       13.5 s       8.6%      0.0%     3.50
+10 cars/km2        99.0%    4.6 s       40 km/h       13.5 s       8.6%      0.0%     3.50
+(warned = got a peer warning before the shaking; speed and stop time are averages over all
+ runs; bad place = stopped on/under a bridge or overpass, in a tunnel or its mouth, or near a
+ junction)
+A peer warning alone only slows the car (WARN, 30 km/h, no entering bridges or tunnels);
+it stops when its own sensor confirms (peer + own = 2 of 3).
+
+Same blind-zone study on the Bay Bridge route (mostly bridge: a car on a long bridge
+crawls and stops in lane by rule R3, so most stops there count as a bad place):
+2) Blind-zone runs (no official warning), QuakeStop policy, the SAME decision code as the car:
+   500 scenarios; car 8-40 km from the epicentre; without fleet the shaking is the first sign.
+fleet             warned   median    speed when       stopped  bad place  rear-end  max dec
+                          warning shaking began after shaking                         m/s^2
+none (today)        0.0%    0.0 s       65 km/h       10.6 s      81.6%      0.0%     3.50
+0.01 cars/km2      86.8%    3.7 s       43 km/h        8.5 s      80.8%      0.0%     3.50
+0.1 cars/km2       95.4%    4.4 s       38 km/h        8.0 s      80.6%      0.0%     3.50
+1 cars/km2         98.4%    4.6 s       36 km/h        7.8 s      80.6%      0.0%     3.50
+10 cars/km2        99.0%    4.6 s       36 km/h        7.8 s      80.6%      0.0%     3.50
+(warned = got a peer warning before the shaking; speed and stop time are averages over all
+ runs; bad place = stopped on/under a bridge or overpass, in a tunnel or its mouth, or near a
+ junction)
+A peer warning alone only slows the car (WARN, 30 km/h, no entering bridges or tunnels);
+it stops when its own sensor confirms (peer + own = 2 of 3).
