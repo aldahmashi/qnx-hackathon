@@ -132,6 +132,19 @@ static inline int qs_handle_system_msg(int rcvid, const void *msg)
     return 0;
 }
 
+/* MsgSend with a kernel timeout (TimerTimeout on the SEND and REPLY blocked
+ * states). A frozen server must never freeze its client: without this, a
+ * stopped vehicled kept smrmd blocked in MsgSend, and superd had to restart
+ * both. Returns like MsgSend; errno ETIMEDOUT on timeout. */
+static inline long qs_send_timeout(int coid, const void *smsg, size_t sbytes,
+                                   void *rmsg, size_t rbytes, uint64_t timeout_ns)
+{
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout_ns, NULL);
+    return MsgSend(coid, smsg, sbytes, rmsg, rbytes);
+}
+#define QS_SEND_TIMEOUT_CAR_NS  (20u * 1000000u)   /* smrmd -> vehicled (2 ticks)  */
+#define QS_SEND_TIMEOUT_NS      (50u * 1000000u)   /* inputs -> smrmd               */
+
 /* ---------------- QNX hardening helpers (W1) ---------------- */
 
 /* Core pinning (runmask). Safety daemons (priority >= 45) run on CPU 0; the AI

@@ -1,0 +1,20 @@
+QuakeStop fault campaign on QNX 8.0 (Bay Bridge route, car at 700 m, 60 km/h)
+Each run: warning (S-wave in 8 s) + shaking from 7 s; one fault through /dev/quakestop/ctl
+at a random moment 0.3-10 s after the warning. Safe = held, before the bridge no-stop zone (870 m).
+
+fault             runs   held   safe    stop m (min-max)   restart ms (median/max)  freeze found ms
+---------------------------------------------------------------------------------------------------
+kill_vehicled       10     10     10         850.7-850.7               0.89 / 3.91                -
+kill_alertd         10     10     10         850.7-850.7               0.93 / 6.94                -
+
+Fault moment: state of the car when the fault was injected (per fault):
+  kill_vehicled     WARN 10
+  kill_alertd       STOPPING 2, WARN 8
+
+Processes restarted (all runs of a fault together):
+  kill_vehicled     vehicled 10
+  kill_alertd       alertd 10
+Runs where superd saw the whole VM paused (host load, not a QuakeStop fault): 1 (longest 42 ms)
+Runs with a rejected warning: 0
+
+Runs not safe: 0

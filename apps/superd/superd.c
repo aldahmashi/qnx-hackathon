@@ -55,6 +55,18 @@ static uint64_t settle_until_ms;
 static uint64_t last_loop_ms;
 #define STALL_MS 30          /* superd's own 10 ms loop late by this much = system pause */
 #define SETTLE_MS 300
+#define DEPENDENT_SETTLE_MS 100   /* after killing a frozen daemon */
+
+/* Who each daemon sends to with MsgSend (it blocks while that server is stuck). */
+#define SERVER_STALL_MS 20   /* servers beat every 10 ms */
+static struct child *server_kid(const struct child *k)
+{
+    int sp = k->proc == QS_P_SMRMD ? QS_P_VEHICLED
+           : (k->proc == QS_P_ALERTD || k->proc == QS_P_SENSORD || k->proc == QS_P_AID) ? QS_P_SMRMD : -1;
+    for (int i = 0; sp >= 0 && i < NKIDS; i++)
+        if (kids[i].proc == sp && !kids[i].disabled) return &kids[i];
+    return NULL;
+}
 
 static void start(struct child *k)
 {
@@ -227,6 +239,19 @@ int main(int argc, char **argv)
             if (k->frozen || now - k->started_ms < GRACE_MS || now < settle_until_ms) continue;
             uint64_t hb = shm->heartbeat_ms[k->proc];
             if (hb && now > hb && now - hb > (uint64_t)k->hb_limit_ms) {
+                /* Blame the root cause: a client stuck in MsgSend to a stalled
+                   server is a victim. If the server it sends to has also missed
+                   its heartbeats, kill the server; that releases the client. */
+                struct child *srv;
+                while ((srv = server_kid(k)) && srv->pid && !srv->frozen &&
+                       shm->heartbeat_ms[srv->proc] && now > shm->heartbeat_ms[srv->proc] &&
+                       now - shm->heartbeat_ms[srv->proc] > SERVER_STALL_MS) {
+                    qs_log("superd: %s is stuck waiting for %s (no heartbeat for %llu ms): blaming %s\n",
+                           k->name, srv->name,
+                           (unsigned long long)(now - shm->heartbeat_ms[srv->proc]), srv->name);
+                    k = srv;
+                }
+                hb = shm->heartbeat_ms[k->proc];
                 qs_log("superd: %s FROZEN (no heartbeat for %llu ms) -> kill and restart\n",
                        k->name, (unsigned long long)(now - hb));
                 /* Never wait here for it to die: a starved low-priority process
@@ -235,6 +260,11 @@ int main(int argc, char **argv)
                    reaper above restarts it as soon as it is gone. */
                 kill(k->pid, SIGKILL);
                 k->frozen = 1;
+                /* A client that was blocked on this server (e.g. smrmd waiting
+                   for a reply from a frozen vehicled) is released when the
+                   server dies: give the others a moment before judging them. */
+                settle_until_ms = now + DEPENDENT_SETTLE_MS;
+                break;
             }
         }
         shm->heartbeat_ms[QS_P_SUPERD] = now;

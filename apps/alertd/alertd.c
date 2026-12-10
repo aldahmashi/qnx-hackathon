@@ -161,11 +161,11 @@ int main(int argc, char **argv)
             .s_arrival_abs_ms = a->origin_ms + a->s_arrival_ms,
         };
         if (smr < 0) smr = name_open(QS_NAME_SMRMD, 0);
-        if (smr < 0 || MsgSend(smr, &m, sizeof m, NULL, 0) < 0) {
+        if (smr < 0 || qs_send_timeout(smr, &m, sizeof m, NULL, 0, QS_SEND_TIMEOUT_NS) < 0) {
             /* smrmd down (superd will restart it); try once more with a new connection. */
             if (smr >= 0) name_close(smr);
             smr = name_open(QS_NAME_SMRMD, 0);
-            if (smr < 0 || MsgSend(smr, &m, sizeof m, NULL, 0) < 0)
+            if (smr < 0 || qs_send_timeout(smr, &m, sizeof m, NULL, 0, QS_SEND_TIMEOUT_NS) < 0)
                 fprintf(stderr, "alertd: cannot reach smrmd: %s\n", strerror(errno));
         }
         /* log only after forwarding: logging is a message to the file system, keep it off the safety path */

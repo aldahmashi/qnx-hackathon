@@ -133,9 +133,10 @@ control_tick:;
         if (veh >= 0) {
             struct qs_msg_cmd m = { .type = QS_MSG_CMD, .seq = ++core.dec.cmd_seq,
                                     .sent_ms = now, .cmd = cmd };
-            if (MsgSend(veh, &m, sizeof m, &car, sizeof car) < 0) {
-                name_close(veh);          /* vehicled gone; reconnect next tick */
-                veh = -1;
+            if (qs_send_timeout(veh, &m, sizeof m, &car, sizeof car, QS_SEND_TIMEOUT_CAR_NS) < 0) {
+                /* timeout: vehicled frozen (it brakes by its own 200 ms rule;
+                   superd restarts it). Other errors: gone, reconnect next tick. */
+                if (errno != ETIMEDOUT) { name_close(veh); veh = -1; }
             } else if (alert_recv_us && cmd.hazards) {
                 uint64_t dt = qs_now_us() - alert_recv_us;
                 qs_log("smrmd: TIMING warning received -> first safety command sent: %llu us\n",

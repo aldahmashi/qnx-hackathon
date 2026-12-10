@@ -67,7 +67,7 @@ static void send_shake(uint16_t source, int stale, int level, float peak, uint64
     struct qs_msg_shake m = { .type = QS_MSG_SHAKE, .source = source, .stale = (uint16_t)stale,
                               .level = (uint16_t)level, .peak_g = peak, .t_ms = now };
     if (smr < 0) smr = name_open(QS_NAME_SMRMD, 0);
-    if (smr >= 0 && MsgSend(smr, &m, sizeof m, NULL, 0) < 0) {
+    if (smr >= 0 && qs_send_timeout(smr, &m, sizeof m, NULL, 0, QS_SEND_TIMEOUT_NS) < 0 && errno != ETIMEDOUT) {
         name_close(smr);        /* smrmd restarted: reconnect next time      */
         smr = -1;
     }

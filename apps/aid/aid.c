@@ -43,7 +43,9 @@ static void send_ai(int *smr, const struct qs_ai_vote *v, uint64_t now)
 {
     struct qs_msg_ai m = { .type = QS_MSG_AI, .is_quake = (uint16_t)v->quake, .score = v->ema, .t_ms = now };
     if (*smr < 0) *smr = name_open(QS_NAME_SMRMD, 0);
-    if (*smr >= 0 && MsgSend(*smr, &m, sizeof m, NULL, 0) < 0) { name_close(*smr); *smr = -1; }
+    if (*smr >= 0 && qs_send_timeout(*smr, &m, sizeof m, NULL, 0, QS_SEND_TIMEOUT_NS) < 0 && errno != ETIMEDOUT) {
+        name_close(*smr); *smr = -1;
+    }
 }
 
 /* JMA-style instrumental intensity from peak acceleration (approximation
