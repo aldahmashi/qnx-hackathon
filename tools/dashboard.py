@@ -120,9 +120,11 @@ def build_actions(route_file, start_pos):
         'kill_smrmd': ('Kill smrmd (decision core)', [['ssh', 'qnx', 'slay -s KILL smrmd']]),
         'freeze_veh': ('Freeze vehicled', [['ssh', 'qnx', 'slay -s STOP vehicled']]),
         'kill_aid':   ('Kill aid (AI)', [['ssh', 'qnx', 'slay -s KILL aid']]),
-        'restart':    ('Restart QuakeStop', [[os.path.join(ROOT, 'scripts', 'qs-restart.sh'), route_file,
-                                              str(start_pos), '60']]),
     }
+    for i, pos in enumerate(start_pos):
+        acts['restart' if i == 0 else f'restart{i}'] = (
+            f'Restart: car at {pos} m, 60 km/h',
+            [[os.path.join(ROOT, 'scripts', 'qs-restart.sh'), route_file, str(pos), '60']])
     if os.path.exists(real):
         acts['real'] = ('Real earthquake record (Pinotepa 2018)',
                         [sh + ['--replay', real, '--peak', '0.3', '--before', '15', '--duration', '30']])
@@ -231,14 +233,17 @@ def main():
     ap.add_argument('--udp', type=int, default=w.PORT_TELEM)
     ap.add_argument('--http', type=int, default=8080)
     ap.add_argument('--bind', default='127.0.0.1', help='web server address (default: this PC only)')
-    ap.add_argument('--start-pos', type=float, default=None, help='car start for the Restart button (m)')
+    ap.add_argument('--start-pos', default=None, help='car start(s) for the Restart buttons, e.g. 700,150 (m)')
     ap.add_argument('--no-actions', action='store_true', help='no demo buttons')
     ap.add_argument('--no-console', action='store_true', help='do not follow the QNX log over ssh')
     a = ap.parse_args()
 
     route = load_route(a.route)
-    start = a.start_pos if a.start_pos is not None else (700 if 'baybridge' in route['file'] else 300)
-    actions = {} if a.no_actions else build_actions(route['file'], int(start))
+    if a.start_pos:
+        starts = [int(float(x)) for x in a.start_pos.split(',')]
+    else:
+        starts = [700, 150] if 'baybridge' in route['file'] else [300, 1000]
+    actions = {} if a.no_actions else build_actions(route['file'], starts)
     threading.Thread(target=udp_loop, args=(a.udp,), daemon=True).start()
     if not a.no_console:
         threading.Thread(target=console_loop, daemon=True).start()
