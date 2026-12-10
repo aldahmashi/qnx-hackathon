@@ -190,6 +190,8 @@ def make_handler(route_json, actions):
         def do_GET(self):
             if self.path == '/':
                 self.send(200, 'text/html; charset=utf-8', open(page_path, 'rb').read())
+            elif self.path == '/passenger':
+                self.send(200, 'text/html; charset=utf-8', open(os.path.join(HERE, 'passenger.html'), 'rb').read())
             elif self.path == '/route':
                 self.send(200, 'application/json', route_json)
             elif self.path == '/history':

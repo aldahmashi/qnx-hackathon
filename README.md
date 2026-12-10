@@ -56,6 +56,7 @@ Robotaxis now carry passengers in earthquake cities such as San Francisco, Los A
 | `superd` | Supervisor. Restarts a crashed daemon at once and a frozen one (no heartbeat for 50 ms) after killing it. |
 | `telemd` | Telemetry to the host dashboard and a QNX resource manager: `cat /dev/quakestop/status`. |
 | `dashboard.py` (host) | Live web dashboard: road side view with no-stop zones, state machine, stop plan, 2-of-3 votes, AI verdict, time charts, QNX process health, event log, the live QNX console, and one-click demo scenarios and fault tests. |
+| Passenger screen (host, `/passenger`) | What the people in the car see and hear: one large plain-language message per state ("Earthquake warning", "Stopping safely", "Stay in the car"), why the car stops where it does ("Driving off the bridge first: it is safer to stop on solid ground"), and the same words read aloud by the browser's voice. |
 | `qs_sim` | Evidence campaign: the same decision code in hundreds of random scenarios, faster than real time. |
 
 The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the exact same code runs in the QNX daemons, in `qs_sim` and in the host unit tests. More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/QUAKESTOP_DESIGN.md](docs/QUAKESTOP_DESIGN.md).
@@ -187,6 +188,7 @@ make deploy                    # copy programs and maps to the target
 ssh -t qnx 'cd qnx-hackathon/bin && sudo ./superd -b . -r ../assets/maps/baybridge.route -p 700'
 
 tools/dashboard.py -r assets/maps/baybridge.route --bind 0.0.0.0   # terminal 3, then open http://<WSL IP>:8080
+                                                    # passenger screen: http://<WSL IP>:8080/passenger
                                                     # (WSL IP: hostname -I; the first address)
 tools/inject_alerts.py valid --eta 10               # an earthquake warning, S-wave in 10 s
 tools/inject_shake.py --s-at 1                      # the car's own sensor feels the shaking
