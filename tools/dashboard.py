@@ -6,13 +6,20 @@ Receives telemd's JSON telemetry on UDP 47010 and serves a web page:
     then open http://localhost:8080 in the Windows browser.
 
 The page shows the road ahead (bridges, tunnels, overpasses, junctions and
-their no-stop zones), the car and the car behind it, the QuakeStop state,
-the S-wave countdown, warning-source votes and process health.
+their no-stop zones), the car and the car behind it, the QuakeStop state and
+stop plan, the S-wave countdown, warning-source votes, the AI's verdict,
+time charts, process health, an event log and the live QNX console.
+
+Demo buttons run a fixed list of commands on this PC (the injectors, and
+`ssh qnx slay ...` fault tests). Nothing from the browser is passed to a
+shell, and the server listens on 127.0.0.1 only unless --bind is given.
+    --no-actions   hide the buttons      --no-console   don't tail the QNX log
 """
 import argparse
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -22,12 +29,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qs_wire as w  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 latest = {'msg': None, 'rx': 0.0}
 lock = threading.Lock()
+history = []            # last 60 s of telemetry, so a reloaded page keeps its charts
+
+# ---- log ring shared by the QNX console and the demo actions ----
+log_lines = []          # (id, unix time, source, text)
+log_next = [1]
+log_lock = threading.Lock()
+
+
+def log(src, text):
+    with log_lock:
+        log_lines.append((log_next[0], time.time(), src, text.rstrip()[:300]))
+        log_next[0] += 1
+        del log_lines[:-600]
+
+
+def log_since(last_id):
+    with log_lock:
+        return [l for l in log_lines if l[0] > last_id]
 
 
 def load_route(path):
-    route = {'name': os.path.basename(path), 'segs': [], 'spots': []}
+    route = {'name': os.path.basename(path), 'file': os.path.basename(path), 'segs': [], 'spots': []}
     for line in open(path):
         line = line.split('#', 1)[0].strip()
         if not line:
@@ -54,10 +80,85 @@ def udp_loop(port):
         with lock:
             latest['msg'] = msg
             latest['rx'] = time.time()
+            history.append(msg)
+            t0 = msg.get('t', 0) - 60000
+            while history and (history[0].get('t', 0) < t0 or history[0].get('t', 0) > msg.get('t', 0)):
+                history.pop(0)
 
 
-def make_handler(route_json):
-    page = open(os.path.join(HERE, 'dashboard.html'), 'rb').read()
+def console_loop():
+    """Follow /tmp/qs.log on QNX (the daemons' output) over ssh."""
+    noisy = ('car: pos', 'Password', 'password')
+    while True:
+        try:
+            p = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'qnx',
+                                  'tail -n 0 -F /tmp/qs.log 2>/dev/null'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            for line in p.stdout:
+                if line.strip() and not any(n in line for n in noisy):
+                    log('qnx', line)
+            p.wait()
+        except OSError:
+            pass
+        time.sleep(3)
+
+
+# ---- demo actions: fixed commands only ----
+def build_actions(route_file, start_pos):
+    py = sys.executable
+    al = [py, os.path.join(HERE, 'inject_alerts.py')]
+    sh = [py, os.path.join(HERE, 'inject_shake.py')]
+    real = os.path.join(HERE, 'ai', 'data', 'openeew', 'pinotepa2018_000.csv')
+    acts = {
+        'warning':    ('Earthquake warning (S-wave in 10 s)', [al + ['valid', '--eta', '10']]),
+        'quake':      ('Warning + shaking (2 of 3)', [al + ['valid', '--eta', '8'], sh + ['--s-at', '7', '--peak', '0.3']]),
+        'blind':      ('Shaking, no warning (blind zone)', [sh + ['--s-at', '3', '--peak', '0.35']]),
+        'pothole':    ('Pothole 0.4 g', [sh + ['--event', 'pothole', '--amp', '0.4', '--duration', '8', '--seed', '3']]),
+        'bump':       ('Speed bump 0.3 g', [sh + ['--event', 'speed_bump', '--amp', '0.3', '--duration', '8', '--seed', '4']]),
+        'braking':    ('Hard braking 0.4 g', [sh + ['--event', 'braking', '--amp', '0.4', '--duration', '8', '--seed', '5']]),
+        'attacks':    ('Fake / stale / replayed warnings', [al + ['all']]),
+        'kill_smrmd': ('Kill smrmd (decision core)', [['ssh', 'qnx', 'slay -s KILL smrmd']]),
+        'freeze_veh': ('Freeze vehicled', [['ssh', 'qnx', 'slay -s STOP vehicled']]),
+        'kill_aid':   ('Kill aid (AI)', [['ssh', 'qnx', 'slay -s KILL aid']]),
+        'restart':    ('Restart QuakeStop', [[os.path.join(ROOT, 'scripts', 'qs-restart.sh'), route_file,
+                                              str(start_pos), '60']]),
+    }
+    if os.path.exists(real):
+        acts['real'] = ('Real earthquake record (Pinotepa 2018)',
+                        [sh + ['--replay', real, '--peak', '0.3', '--before', '15', '--duration', '30']])
+    return acts
+
+
+running = set()
+
+
+def run_action(key, title, cmds):
+    log('cmd', f'▶ {title}')
+
+    def one(cmd):
+        try:
+            p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in p.stdout:
+                if line.strip() and ' s  peak ' not in line and 'assword' not in line:
+                    log('out', line)
+            p.wait()
+            if p.returncode:
+                log('out', f'(exit code {p.returncode})')
+        except OSError as e:
+            log('out', f'cannot run: {e}')
+
+    ths = [threading.Thread(target=one, args=(c,), daemon=True) for c in cmds]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    running.discard(key)
+    log('cmd', f'■ {title} done')
+
+
+def make_handler(route_json, actions):
+    page_path = os.path.join(HERE, 'dashboard.html')
+    act_json = json.dumps([{'key': k, 'title': v[0]} for k, v in actions.items()]).encode()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -72,19 +173,30 @@ def make_handler(route_json):
 
         def do_GET(self):
             if self.path == '/':
-                self.send(200, 'text/html; charset=utf-8', page)
+                self.send(200, 'text/html; charset=utf-8', open(page_path, 'rb').read())
             elif self.path == '/route':
                 self.send(200, 'application/json', route_json)
+            elif self.path == '/history':
+                with lock:
+                    body = json.dumps(history).encode()
+                self.send(200, 'application/json', body)
+            elif self.path == '/actions':
+                self.send(200, 'application/json', act_json)
             elif self.path == '/events':
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
+                last = max(0, log_next[0] - 40)          # a little history for a new page
                 try:
                     while True:
                         with lock:
                             msg, rx = latest['msg'], latest['rx']
-                        payload = {'link_age': time.time() - rx if rx else None, 'm': msg}
+                        new = log_since(last)
+                        if new:
+                            last = new[-1][0]
+                        payload = {'link_age': time.time() - rx if rx else None, 'm': msg,
+                                   'log': [[t, s, x] for _, t, s, x in new], 'running': sorted(running)}
                         self.wfile.write(b'data: ' + json.dumps(payload).encode() + b'\n\n')
                         self.wfile.flush()
                         time.sleep(0.05)
@@ -92,6 +204,24 @@ def make_handler(route_json):
                     pass
             else:
                 self.send(404, 'text/plain', b'not found')
+
+        def do_POST(self):
+            key = self.path.rsplit('/', 1)[-1]
+            if not self.path.startswith('/run/') or key not in actions:
+                self.send(404, 'text/plain', b'unknown action')
+                return
+            # same-origin check: a page from another site must not trigger demo commands
+            origin = self.headers.get('Origin', '')
+            if origin and not origin.endswith(f':{self.server.server_port}'):
+                self.send(403, 'text/plain', b'forbidden')
+                return
+            if key in running:
+                self.send(409, 'text/plain', b'already running')
+                return
+            running.add(key)
+            title, cmds = actions[key]
+            threading.Thread(target=run_action, args=(key, title, cmds), daemon=True).start()
+            self.send(200, 'text/plain', b'ok')
     return H
 
 
@@ -101,11 +231,18 @@ def main():
     ap.add_argument('--udp', type=int, default=w.PORT_TELEM)
     ap.add_argument('--http', type=int, default=8080)
     ap.add_argument('--bind', default='127.0.0.1', help='web server address (default: this PC only)')
+    ap.add_argument('--start-pos', type=float, default=None, help='car start for the Restart button (m)')
+    ap.add_argument('--no-actions', action='store_true', help='no demo buttons')
+    ap.add_argument('--no-console', action='store_true', help='do not follow the QNX log over ssh')
     a = ap.parse_args()
 
-    route_json = json.dumps(load_route(a.route)).encode()
+    route = load_route(a.route)
+    start = a.start_pos if a.start_pos is not None else (700 if 'baybridge' in route['file'] else 300)
+    actions = {} if a.no_actions else build_actions(route['file'], int(start))
     threading.Thread(target=udp_loop, args=(a.udp,), daemon=True).start()
-    srv = ThreadingHTTPServer((a.bind, a.http), make_handler(route_json))
+    if not a.no_console:
+        threading.Thread(target=console_loop, daemon=True).start()
+    srv = ThreadingHTTPServer((a.bind, a.http), make_handler(json.dumps(route).encode(), actions))
     print(f'telemetry on UDP {a.udp}; dashboard at http://localhost:{a.http}  (Ctrl+C to stop)')
     try:
         srv.serve_forever()

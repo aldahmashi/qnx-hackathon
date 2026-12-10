@@ -59,6 +59,9 @@ int main(int argc, char **argv)
     if (!ai) ai = qs_ai_map(1);                 /* running without superd */
     if (!shm || !ai) { perror("aid: shm"); return 1; }
     snprintf(ai->model, sizeof ai->model, "%s", qs_ai_model_info);
+    ai->score = ai->smoothed = 0;                 /* a restarted aid starts from "road" */
+    ai->is_quake = 0;
+    ai->eval_t_ms = qs_now_ms();
 
     name_attach_t *att = name_attach(NULL, QS_NAME_AID, 0);
     if (!att) { perror("aid: name_attach"); return 1; }
@@ -88,6 +91,7 @@ int main(int argc, char **argv)
                 printf("aid: no data for 1 s, decision reset\n");
                 last_quake = 0;
             }
+            ai->eval_t_ms = now;                          /* "aid alive" for telemd */
             send_ai(&smr, &vote, now);
             continue;
         }

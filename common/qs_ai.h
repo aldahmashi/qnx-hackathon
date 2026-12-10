@@ -40,7 +40,7 @@ struct qs_ai_shared {
     uint32_t evals;                 /* windows scored                          */
     uint32_t last_eval_us;          /* features + network time, microseconds  */
     uint32_t max_eval_us;
-    uint64_t eval_t_ms;
+    uint64_t eval_t_ms;             /* last evaluation or keep-alive (aid alive) */
     float    feat[QS_AI_NFEAT];
     char     model[160];
     /* written by smrmd, for the dashboard */

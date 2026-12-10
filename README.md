@@ -55,6 +55,7 @@ Robotaxis now carry passengers in earthquake cities such as San Francisco, Los A
 | `vehicled` | Car and following-car model (Intelligent Driver Model, 1 s reaction delay). Obeys the command's speed and braking limit. If no command arrives for 200 ms it brakes at 2 m/s² with hazards on. |
 | `superd` | Supervisor. Restarts a crashed daemon at once and a frozen one (no heartbeat for 50 ms) after killing it. |
 | `telemd` | Telemetry to the host dashboard and a QNX resource manager: `cat /dev/quakestop/status`. |
+| `dashboard.py` (host) | Live web dashboard: road side view with no-stop zones, state machine, stop plan, 2-of-3 votes, AI verdict, time charts, QNX process health, event log, the live QNX console, and one-click demo scenarios and fault tests. |
 | `qs_sim` | Evidence campaign: the same decision code in hundreds of random scenarios, faster than real time. |
 
 The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the exact same code runs in the QNX daemons, in `qs_sim` and in the host unit tests. More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/QUAKESTOP_DESIGN.md](docs/QUAKESTOP_DESIGN.md).
@@ -69,7 +70,7 @@ The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the
 | `SCHED_FIFO` priorities | every daemon (`-P`) | superd 62 > vehicled 60 > smrmd 55 > alertd 50 > sensord 45 > aid 10 > telemd 8. Safety work always runs before the AI, logging and telemetry. |
 | `MsgSendPulse` with a fixed priority | `sensord` → `aid` | The AI is fed by a pulse, which is queued and never waited on, so a slow or crashed AI cannot delay the safety path. The pulse is sent at priority 10, so it cannot lift `aid` to `sensord`'s priority. |
 | POSIX shared memory (`shm_open`, `mmap`) with a seqlock | `/qs_state`, `/qs_ai`, `common/qs_qnx.h`, `common/qs_ai.h` | `smrmd` saves its decision and `vehicled` the car state every tick; after a restart both continue mid-manoeuvre. `sensord` hands the AI 10 s of sensor data without copying it through a message. |
-| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. A new `aid` binary can be swapped in while the car drives (rename, then `slay aid`: restarted in 2.9 ms). |
+| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. If superd itself (highest priority) wakes late, the whole machine paused (e.g. the VM was descheduled), so no daemon is blamed. A new `aid` binary can be swapped in while the car drives (rename, then `slay aid`: restarted in 2.9 ms). |
 | Resource manager (`iofunc` / `dispatch`, `resmgr_attach`) | `telemd`: `/dev/quakestop/status` | Live state, votes, alert counters and process health readable with `cat` on the target. |
 | Least privilege | `superd`, `telemd` | Root is used only to register the `/dev` path; then `setuid` to the normal user. All safety daemons run as `qnxuser`; `/qs_state` is handed to that user with mode 0660. |
 | `io-sock` network stack (a message-passing server) | UDP in `alertd`, `sensord`, `telemd` | Visible in the kernel trace as the `io-sock → alertd` reply that delivers the packet. |
@@ -162,7 +163,8 @@ make deploy                    # copy programs and maps to the target
 # Start QuakeStop on QNX (sudo only to register /dev/quakestop; root is dropped at once)
 ssh -t qnx 'cd qnx-hackathon/bin && sudo ./superd -b . -r ../assets/maps/baybridge.route -p 700'
 
-tools/dashboard.py -r assets/maps/baybridge.route   # terminal 3, then open http://localhost:8080
+tools/dashboard.py -r assets/maps/baybridge.route --bind 0.0.0.0   # terminal 3, then open http://<WSL IP>:8080
+                                                    # (WSL IP: hostname -I; the first address)
 tools/inject_alerts.py valid --eta 10               # an earthquake warning, S-wave in 10 s
 tools/inject_shake.py --s-at 1                      # the car's own sensor feels the shaking
 tools/inject_alerts.py all                          # fake / stale / replay / garbage tests

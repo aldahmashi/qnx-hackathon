@@ -50,6 +50,8 @@ static struct qs_shared *shm;
 /* After a restart, give the others time to recover: a frozen vehicled also
  * stalls smrmd (it waits for vehicled's reply), which must not count. */
 static uint64_t settle_until_ms;
+static uint64_t last_loop_ms;
+#define STALL_MS 30          /* superd's own 10 ms loop late by this much = system pause */
 #define SETTLE_MS 300
 
 static void start(struct child *k)
@@ -168,6 +170,16 @@ int main(int argc, char **argv)
         if (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
         uint64_t now = qs_now_ms();
+
+        /* superd has the highest priority: if even it woke up late, the whole
+           machine was paused (e.g. the VM was descheduled by the host). That is
+           not a frozen daemon, so give everyone time to catch up. */
+        if (last_loop_ms && now - last_loop_ms > STALL_MS) {
+            printf("superd: whole system paused for %llu ms (not a daemon fault), heartbeat checks wait %d ms\n",
+                   (unsigned long long)(now - last_loop_ms), SETTLE_MS);
+            settle_until_ms = now + SETTLE_MS;
+        }
+        last_loop_ms = now;
 
         /* Crashed children. */
         int status;
