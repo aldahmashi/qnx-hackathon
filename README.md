@@ -17,6 +17,7 @@ QuakeStop is a safety layer that sits between the driving system and the car's s
 2. **Slows gently** at a rate the car behind can match, and never speeds up.
 3. **Picks where to stop**, using a map of the road. It never stops on or under a bridge or overpass, in a tunnel or its mouth, or near a junction. On a bridge it drives off only if there is time and no shaking yet; otherwise it crawls and stops. In a tunnel it continues to the exit and goes 100 m past the mouth.
 4. **Stops only when 2 of 3 sources agree** (official warning, roadside station, the car's own motion sensor). A single unconfirmed warning gives a slow-down, then cancels itself.
+   An **on-board AI** tells an earthquake from a pothole, speed bump or hard braking, so the car's own sensor votes only for real earthquakes. It was trained only on physics-based synthetic data, and it recognised **36 of 36 real earthquake records** it had never seen.
 5. **Holds** the car (parking brake, doors unlocked) until the shaking ends, then crawls on.
 
 The decision core keeps working when parts of the software fail: a crashed or frozen process is restarted within milliseconds and continues from where it stopped, and the car brakes safely by itself if commands stop arriving.
@@ -32,6 +33,9 @@ Robotaxis now carry passengers in earthquake cities such as San Francisco, Los A
  ───────────                      ───────────────────────────────────────────────────────────
  inject_alerts.py ──UDP 47001──▶  alertd   (prio 50)  checks warnings ──MsgSend──┐
  inject_shake.py  ──UDP 47002──▶  sensord  (prio 45)  shaking level  ──MsgSend──┤
+                                     │ /qs_ai shared memory + pulse (never blocks)  │
+                                     ▼                                             │
+                                  aid      (prio 10)  AI: quake or road? ─MsgSend──┤
                                                                                 ▼
                                   smrmd    (prio 55)  decision core, 100 Hz timer pulse
                                      │   state machine · 2-of-3 voting · stop-place planner
@@ -46,6 +50,7 @@ Robotaxis now carry passengers in earthquake cities such as San Francisco, Los A
 |---|---|
 | `alertd` | UDP warning gateway. Rejects bad size/magic, unapproved senders, stale (> 2 s), replayed and implausible warnings. Forwards accepted ones to `smrmd`. |
 | `sensord` | Shaking data (the car's own sensor or a roadside station) → level none/weak/strong. Frozen or silent sensors are marked stale and never vote. |
+| `aid` | The AI (lowest priority). Wakes on a pulse from `sensord`, reads the last 10 s from shared memory, computes 15 features and a small neural network, smooths the result and tells `smrmd` "earthquake" or "road". If it is silent for 3 s, `smrmd` falls back to the plain strong-shaking rule. |
 | `smrmd` | The decision core. Runs the state machine NORMAL → WARN → STOPPING → HOLD → LEAVE_READY → RESUME (or CANCEL) every 10 ms and on every warning. Saves its state to shared memory every tick. |
 | `vehicled` | Car and following-car model (Intelligent Driver Model, 1 s reaction delay). Obeys the command's speed and braking limit. If no command arrives for 200 ms it brakes at 2 m/s² with hazards on. |
 | `superd` | Supervisor. Restarts a crashed daemon at once and a frozen one (no heartbeat for 50 ms) after killing it. |
@@ -61,9 +66,10 @@ The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the
 | Message passing: `name_attach` / `name_open`, `MsgSend` / `MsgReceive` / `MsgReply` | `alertd`, `sensord` → `smrmd` → `vehicled` | The only path from a warning to the car. Synchronous, with the car state returned in the reply. Kernel trace: **network packet to driving command in 55 µs** (`evidence/trace_chain.txt`). |
 | Priority inheritance | `vehicled` serving `smrmd` | A server runs at its client's priority while serving it (seen live: `vehicled` at 55 while handling `smrmd`'s command). |
 | Pulses + `timer_create` (`SIGEV_PULSE_INIT`) | `common/qs_qnx.h` `qs_start_tick()` | 100 Hz control and physics ticks. The pulse carries the daemon's own priority, so a tick never runs at a lower priority. |
-| `SCHED_FIFO` priorities | every daemon (`-P`) | superd 62 > vehicled 60 > smrmd 55 > alertd 50 > sensord 45 > telemd 8. Safety work always runs before logging and telemetry. |
-| POSIX shared memory (`shm_open`, `mmap`) with a seqlock | `/qs_state`, `common/qs_qnx.h` | `smrmd` saves its decision and `vehicled` the car state every tick; after a restart both continue mid-manoeuvre. |
-| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. |
+| `SCHED_FIFO` priorities | every daemon (`-P`) | superd 62 > vehicled 60 > smrmd 55 > alertd 50 > sensord 45 > aid 10 > telemd 8. Safety work always runs before the AI, logging and telemetry. |
+| `MsgSendPulse` with a fixed priority | `sensord` → `aid` | The AI is fed by a pulse, which is queued and never waited on, so a slow or crashed AI cannot delay the safety path. The pulse is sent at priority 10, so it cannot lift `aid` to `sensord`'s priority. |
+| POSIX shared memory (`shm_open`, `mmap`) with a seqlock | `/qs_state`, `/qs_ai`, `common/qs_qnx.h`, `common/qs_ai.h` | `smrmd` saves its decision and `vehicled` the car state every tick; after a restart both continue mid-manoeuvre. `sensord` hands the AI 10 s of sensor data without copying it through a message. |
+| Process supervision: `posix_spawn`, `waitpid`, heartbeats, `clock_nanosleep` | `superd` | Crash → restart in ~1–3 ms; frozen → detected after 50 ms, killed, restarted. Crash loops back off. A new `aid` binary can be swapped in while the car drives (rename, then `slay aid`: restarted in 2.9 ms). |
 | Resource manager (`iofunc` / `dispatch`, `resmgr_attach`) | `telemd`: `/dev/quakestop/status` | Live state, votes, alert counters and process health readable with `cat` on the target. |
 | Least privilege | `superd`, `telemd` | Root is used only to register the `/dev` path; then `setuid` to the normal user. All safety daemons run as `qnxuser`; `/qs_state` is handed to that user with mode 0660. |
 | `io-sock` network stack (a message-passing server) | UDP in `alertd`, `sensord`, `telemd` | Visible in the kernel trace as the `io-sock → alertd` reply that delivers the packet. |
@@ -115,6 +121,31 @@ Full outputs: [evidence/](evidence/) (`summary_*.txt`, `results_*.csv` per run, 
 
 ---
 
+## AI: earthquake or pothole?
+
+The car's own motion sensor is the only source that works with no warning network (the "blind zone" near the epicentre). But potholes, speed bumps, rail crossings and hard braking also shake a car hard: with a plain threshold (≥ 0.10 g), **80–99% of such road events would cast a stop vote**. QuakeStop adds a small on-board AI that answers one question: *is this shaking an earthquake or the road?*
+
+- **Model:** 15 features from the last 2.56 s (and 10 s of context): how the energy splits over 6 frequency bands, spectral centroid, kurtosis, crest factor, how long the shaking is sustained, envelope trend, zero crossings. Then a neural network 15 → 16 (tanh) → 1. About 300 multiply-adds; **0.12 ms per window on the QNX VM** (max 0.45 ms), every 0.2 s, at priority 10.
+- **Training data: physics, not recordings.** `common/libquakestop/qs_synth.c` generates earthquakes (P-wave then S-wave with a Brune ω² source spectrum, site attenuation, far-field and soft-soil basin cases) and six kinds of road events (pothole wheel-hop, speed-bump body bounce, rough road, rail joints, braking, door slam), all over driving vibration. Training is plain C on the host (`make -C tools/ai`), with the *same* feature code the car runs.
+- **Decision rule:** the score is smoothed and must stay above 0.5 for 2 s to say "earthquake" (`qs_ai_vote_update`, shared by the car and the trainer). Very strong shaking (≥ 0.5 g) counts whatever the AI says, and a silent AI means the plain rule is used again: the AI can only remove false stops, never block a real one for long.
+- **Tested on real earthquakes it never saw:** 36 records of three Mexican earthquakes (Pinotepa 2018 M7.2, Oaxaca 2020 M7.4, Acapulco 2021 M7.0) from the public OpenEEW network (CC BY-SA 4.0). The records are used only for testing, never for training.
+
+| Test (`evidence/ai_report.txt`) | Result |
+|---|---|
+| Real earthquakes (OpenEEW, 36 records) | **36 / 36 confirmed**, median 0.0 s and at most 1.6 s after strong shaking began |
+| New synthetic earthquakes (400) | 400 / 400 confirmed, 90% within 1.6 s of strong shaking |
+| Road events that would cast a stop vote | **without AI → with AI** |
+| pothole | 79.2% → **0.2%** |
+| speed bump | 84.5% → **1.0%** |
+| rough road | 98.5% → **0.2%** |
+| rail joints | 82.5% → **0.0%** |
+| hard braking | 99.5% → **1.2%** |
+| door slam | 79.8% → **0.0%** |
+
+**Live on QNX** (`evidence/ai_qnx_run.txt`): a speed bump and hard braking at 0.3–0.4 g are held back 28 times ("strong own-sensor shaking NOT counted: AI says road") and the car keeps driving; then a real earthquake record (Pinotepa 2018) is replayed into the car's sensor: `aid` confirms it, and the car stops at a kerb spot.
+
+How we got here, honestly: the first model recognised 33 of 36 real records. All three misses were dominated by slow 0.4–1.2 Hz shaking, typical of distant quakes on soft soil, which the generator did not produce. We added far-field and basin cases to the *generator* (physics, not the records) and retrained. Our whole-event test then exposed a second gap: windows of plain driving were missing from training, so 40–70% of road events were called earthquakes at some point; adding those windows to the training set fixed it.
+
 ## Build and run
 
 Tested on **QNX SDP 8.0** with the official **QEMU x86_64 quick start image**, built from Ubuntu 24.04 (WSL2) with `qcc`. Environment setup: [docs/SETUP_NOTES.md](docs/SETUP_NOTES.md).
@@ -124,7 +155,8 @@ scripts/qnx-start.sh           # terminal 1: start QNX (login qnxuser / qnxuser)
 
 source scripts/env.sh          # terminal 2: load qcc from SDP 8.0
 make                           # build all programs -> build/x86_64/bin/
-make test                      # host unit tests of the decision logic (12 scenarios)
+make test                      # host unit tests: decision logic + AI gate + shipped model (17 checks)
+make -C tools/ai               # (optional) retrain the AI -> common/libquakestop/qs_ai_weights.h
 make deploy                    # copy programs and maps to the target
 
 # Start QuakeStop on QNX (sudo only to register /dev/quakestop; root is dropped at once)
@@ -134,9 +166,13 @@ tools/dashboard.py -r assets/maps/baybridge.route   # terminal 3, then open http
 tools/inject_alerts.py valid --eta 10               # an earthquake warning, S-wave in 10 s
 tools/inject_shake.py --s-at 1                      # the car's own sensor feels the shaking
 tools/inject_alerts.py all                          # fake / stale / replay / garbage tests
+tools/inject_shake.py --event pothole --amp 0.4     # the AI says "road": no stop
+tools/inject_shake.py --replay tools/ai/data/openeew/oaxaca2020_015.csv --peak 0.3   # a real quake
+scripts/qs-restart.sh city.route 300 60             # restart QuakeStop on QNX (route, position, km/h)
 ssh qnx cat /dev/quakestop/status                   # live state from the resource manager
 ssh qnx slay -s KILL smrmd                          # fault test: superd restarts it
 
+python3 -I tools/ai/fetch_openeew.py  # download the real test records (not in git)
 make evidence                  # evidence campaign on QNX -> evidence/
 scripts/trace.sh               # kernel trace of a warning -> evidence/trace_chain.txt
 ```
@@ -146,9 +182,11 @@ The QNX VM clock drifts from the host clock (no time sync on the image); the inj
 ## Repository layout
 
 ```
-apps/            QNX programs: alertd, sensord, smrmd, vehicled, superd, telemd, qs_sim
-common/          quakestop.h (wire + message formats, shared memory), qs_qnx.h (QNX helpers)
-common/libquakestop/  decision core, stop-place planner, route, vehicle model (plain C)
+apps/            QNX programs: alertd, sensord, aid, smrmd, vehicled, superd, telemd, qs_sim
+common/          quakestop.h (wire + message formats, shared memory), qs_qnx.h (QNX helpers), qs_ai.h
+common/libquakestop/  decision core, stop-place planner, route, vehicle model, AI features,
+                 network, weights, synthetic event generator (plain C)
+tools/ai/        AI training + evaluation (train.c), synth_event, OpenEEW downloader
 assets/maps/     routes: baybridge.route (approximate), city.route (synthetic)
 tools/           injectors, dashboard, trace analyser, host unit tests (test_lib/)
 scripts/         env, start/stop QNX, deploy, run, evidence, trace
@@ -160,7 +198,8 @@ docs/            design, architecture, plan, setup notes
 
 - The car, the car behind and the road are simulated. QuakeStop controls a model car in real time on QNX, not a real vehicle.
 - The Bay Bridge route uses rounded public lengths, not survey data, and the city route is synthetic. An OpenStreetMap export is planned.
-- Shaking input is synthetic (a P-wave then a strong S-wave); replay of recorded earthquakes is planned.
+- Shaking input is replayed into the car's sensor input: synthetic events or real earthquake records (OpenEEW). No physical sensor is attached.
+- The AI is trained only on synthetic data. The real test records come from sensors far from the epicentres (weak shaking, rescaled; the features ignore scale) and from three earthquakes in one region. Hard braking is the hardest road case (1.2%); a real car could also subtract its own known braking from the sensor signal.
 - Warnings are authenticated by an approved-sender list, freshness and replay checks; message signatures are not implemented yet (field reserved).
 
 ## Team

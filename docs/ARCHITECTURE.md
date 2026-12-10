@@ -32,8 +32,8 @@ Full design and reasoning: [QUAKESTOP_DESIGN.md](QUAKESTOP_DESIGN.md). This page
 | `vehicled` | 60 | Car + follower physics, braking limits, **200 ms timeout rule**, the only actor on speed | `smrmd` (MsgSend `QS_MSG_CMD`) | `/qs_state` |
 | `smrmd` | 55 | Decision core: state machine, stop-place rules, voting. Runs a tick at once when a warning arrives. Logs only after the command is sent | `alertd`, `sensord`, `aid`, timer pulse | `vehicled`, `/qs_state` |
 | `alertd` | 50 | UDP warnings → F1 checks (source, fresh, new, sensible) → accepted alerts | UDP :47001 | `smrmd` |
-| `sensord` | 45 | Shaking samples → level, stale detection | UDP :47002 | `smrmd`, `aid` |
-| `aid` | 10 | AI confirmer (quake vs road bump), model as C arrays. **Not built yet (T17)** | `sensord` | `smrmd` |
+| `sensord` | 45 | Shaking samples → level, stale detection; own-IMU samples → `/qs_ai` + pulse to `aid` (never blocks) | UDP :47002 | `smrmd`, `/qs_ai`, `aid` (pulse at prio 10) |
+| `aid` | 10 | AI: quake vs road (15 features → 16 → 1 network, weights as C arrays), smoothed 2 s rule, keep-alive every 0.5 s. `smrmd` uses the plain rule if `aid` is silent for 3 s | pulse + `/qs_ai` | `smrmd` (QS_MSG_AI), `/qs_ai` status |
 | `telemd` | 8 | `/qs_state` → JSON lines for the dashboard (20 Hz); resource manager `/dev/quakestop/status` (registers as root, then drops to the user) | `/qs_state` (read-only) | UDP :47010 to host |
 | `qs_sim` | n/a | Batch evidence runs, faster than real time (random scenarios from a fixed seed, 3 policies) | route file | summary + CSV |
 

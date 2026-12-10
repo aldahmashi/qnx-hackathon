@@ -1,0 +1,65 @@
+QuakeStop AI: earthquake vs road vibration (15 features -> 16 tanh -> 1)
+Training: 35730 synthetic windows (seed 1). Validation: 9909 windows from new records (seed 2).
+
+Validation, per event kind (synthetic, unseen records):
+  quake         3872 windows   89.7% correct (called earthquake)
+  pothole        983 windows   98.9% correct (called road)
+  speed bump     991 windows   95.9% correct (called road)
+  rough road    1128 windows   98.6% correct (called road)
+  rail joints   1000 windows  100.0% correct (called road)
+  braking       1000 windows   95.4% correct (called road)
+  door slam      935 windows  100.0% correct (called road)
+  overall       9909 windows   94.8% correct
+
+Whole events through the car's rule (new records, seed 3; score every 200 ms,
+smoothed, must hold 2000 ms; quiet windows < 0.02 g are not scored):
+  quake         400 events: 100.0% confirmed as earthquake; delay after strong shaking median 0.0 s, 90% 1.6 s
+  pothole       400 events: stop vote without AI  79.2%, with AI   0.2%  (AI said earthquake at some point  3.5%)
+  speed bump    400 events: stop vote without AI  84.5%, with AI   1.0%  (AI said earthquake at some point  6.5%)
+  rough road    400 events: stop vote without AI  98.5%, with AI   0.2%  (AI said earthquake at some point  1.5%)
+  rail joints   400 events: stop vote without AI  82.5%, with AI   0.0%  (AI said earthquake at some point  1.5%)
+  braking       400 events: stop vote without AI  99.5%, with AI   1.2%  (AI said earthquake at some point  3.2%)
+  door slam     400 events: stop vote without AI  79.8%, with AI   0.0%  (AI said earthquake at some point  0.0%)
+
+Real earthquakes never seen in training (OpenEEW, CC BY-SA 4.0). The sensors were far from
+the epicentre, so shaking is weak; the features ignore scale, so the shape is what is tested.
+Windows are scored above 25% of each record's peak; strong = 50% of peak:
+  pinotepa2018_011.csv          55 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_005.csv            14 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_001.csv          46 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_016.csv          54 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_011.csv          20 strong windows,  75.0% called earthquake; rule confirmed +1.6 s after strong shaking
+  pinotepa2018_000.csv         115 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_006.csv          44 strong windows,  86.4% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_020.csv          53 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_015.csv           147 strong windows, 100.0% called earthquake; rule confirmed +0.6 s after strong shaking
+  pinotepa2018_017.csv          74 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_010.csv          58 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_013.csv         126 strong windows,  81.7% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_007.csv            31 strong windows,  80.6% called earthquake; rule confirmed +1.6 s after strong shaking
+  pinotepa2018_009.csv          68 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_024.csv           139 strong windows,  95.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_001.csv            45 strong windows,  95.6% called earthquake; rule confirmed +0.6 s after strong shaking
+  oaxaca2020_004.csv            62 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_010.csv           110 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_033.csv          80 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_023.csv          93 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_014.csv            99 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_018.csv         100 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_016.csv          60 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_004.csv          45 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_024.csv          43 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_008.csv          65 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_020.csv           128 strong windows,  97.7% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_006.csv            52 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_002.csv            48 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_011.csv           111 strong windows,  98.2% called earthquake; rule confirmed +0.0 s after strong shaking
+  oaxaca2020_d11199910e51.csv  131 strong windows,  91.6% called earthquake; rule confirmed +0.0 s after strong shaking
+  acapulco2021_014.csv          11 strong windows,  63.6% called earthquake; rule confirmed +1.6 s after strong shaking
+  acapulco2021_005.csv          78 strong windows,  94.9% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_014.csv          69 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_020.csv          92 strong windows, 100.0% called earthquake; rule confirmed +0.0 s after strong shaking
+  pinotepa2018_013.csv         169 strong windows,  98.8% called earthquake; rule confirmed +0.0 s after strong shaking
+  => 36 of 36 real records confirmed by the rule (100.0%); 97.3% of 2735 strong windows called earthquake
+
+Model: trained 2026-12-10 on 35730 synthetic windows; validation 94.8%; real quakes 36/36 records

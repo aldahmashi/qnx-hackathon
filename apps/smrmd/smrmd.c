@@ -12,6 +12,7 @@
  */
 #include <stdlib.h>
 #include "qs_qnx.h"
+#include "qs_ai.h"
 #include "qs_lib.h"
 
 #define PULSE_TICK (_PULSE_CODE_MINAVAIL + 1)
@@ -85,6 +86,9 @@ int main(int argc, char **argv)
     uint64_t alert_recv_us = 0;           /* for warning -> first brake timing */
     struct qs_msg_alert last_alert;
     int alert_to_log = 0;
+    struct qs_ai_shared *ai = NULL;       /* dashboard extras (qs_ai.h) */
+    uint64_t ai_retry_ms = 0;
+    uint32_t last_blocked = 0;
     printf("smrmd: ready (%s), route '%s', policy %d, priority %d\n",
            QS_NAME_SMRMD, route.name, policy, prio);
 
@@ -168,5 +172,18 @@ control_tick:;
         shm->dec = core.dec;
         shm->heartbeat_ms[QS_P_SMRMD] = now;
         qs_shm_write_end(shm);
+
+        /* dashboard extras (plan, AI effect); best effort, never blocks */
+        if (!ai && now >= ai_retry_ms) { ai = qs_ai_map(0); ai_retry_ms = now + 1000; }
+        if (ai) {
+            ai->plan = core.dec.state == QS_ST_STOPPING || core.dec.state == QS_ST_HOLD ? core.plan : 0;
+            ai->ai_quake_seen = (uint32_t)core.ai_quake;
+            if (core.ai_blocked != last_blocked) {
+                printf("smrmd: strong own-sensor shaking NOT counted: AI says road (%u times)\n",
+                       core.ai_blocked);
+                last_blocked = core.ai_blocked;
+            }
+            ai->ai_blocked = core.ai_blocked;
+        }
     }
 }

@@ -9,13 +9,19 @@
  * - Frozen-sensor check: no packet from a source for STALE_MS, or the same
  *   value repeated for a whole packet, -> stale=1 (stale data never votes).
  *
+ * - AI feed (own IMU only): the last 10 s of samples go into shared memory
+ *   /qs_ai, then a non-blocking pulse at priority 10 wakes aid (see qs_ai.h).
+ *   This happens after the safety message, and can never block it.
+ *
  * Usage: sensord [-p port] [-P prio]
  */
 #include <math.h>
 #include <stdlib.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <string.h>
 #include "qs_qnx.h"
+#include "qs_ai.h"
 
 #define STALE_MS      500       /* no packet for this long -> stale          */
 #define WEAK_G        0.02f     /* ~ JMA intensity 3                          */
@@ -29,6 +35,32 @@ struct src_state {
 static struct src_state src[4]; /* indexed by qs_source                       */
 
 static int smr = -1;
+
+/* ---- AI feed ---- */
+static struct qs_ai_shared *ai;
+static int aid = -1;
+static uint64_t aid_retry_ms;
+
+static void feed_ai(const float *x, int n, uint64_t now)
+{
+    if (!ai) ai = qs_ai_map(0);
+    if (!ai) return;
+    ai->seq++; __sync_synchronize();
+    memmove(ai->hist, ai->hist + n, (QS_AI_HIST - n) * sizeof(float));
+    memcpy(ai->hist + QS_AI_HIST - n, x, n * sizeof(float));
+    ai->written += (uint32_t)n;
+    ai->t_ms = now;
+    __sync_synchronize(); ai->seq++;
+    if (aid < 0 && now >= aid_retry_ms) {          /* aid not running: try once a second */
+        aid = name_open(QS_NAME_AID, 0);
+        if (aid < 0) aid_retry_ms = now + 1000;
+    }
+    /* A pulse is queued, never waited on: the AI cannot slow this process. */
+    if (aid >= 0 && MsgSendPulse(aid, QS_AI_PULSE_PRIO, QS_PULSE_AI, 0) != 0) {
+        name_close(aid);
+        aid = -1;
+    }
+}
 
 static void send_shake(uint16_t source, int stale, int level, float peak, uint64_t now)
 {
@@ -126,5 +158,10 @@ int main(int argc, char **argv)
             last_level[pkt.source] = level;
         }
         send_shake(pkt.source, 0, level, peak, now);
+        if (pkt.source == QS_SRC_OWN_IMU) {
+            float x[QS_SHAKE_SAMPLES];
+            memcpy(x, pkt.accel_g, sizeof x);       /* packed struct: copy first */
+            feed_ai(x, QS_SHAKE_SAMPLES, now);
+        }
     }
 }

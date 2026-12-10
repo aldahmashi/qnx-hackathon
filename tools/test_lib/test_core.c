@@ -93,6 +93,99 @@ static void test_blind_zone(void)
     CHECK(r.v.car.speed_mps < 0.1f, "speed %.2f, want 0", r.v.car.speed_mps);
 }
 
+static struct qs_msg_shake shake(uint64_t now, float peak)
+{
+    struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU,
+                              .level = peak >= 0.10f ? 2 : peak >= 0.02f ? 1 : 0, .peak_g = peak, .t_ms = now };
+    return s;
+}
+
+static void ai_says(struct run *r, int quake)
+{
+    struct qs_msg_ai m = { .type = QS_MSG_AI, .is_quake = (uint16_t)quake, .score = quake ? 0.9f : 0.1f, .t_ms = r->now };
+    qs_core_on_ai(&r->core, &m, r->now);
+}
+
+static void test_ai_gate(void)
+{
+    printf("AI1: pothole (0.3 g), AI says road -> no stop; AI silent > 3 s -> raw rule again\n");
+    struct run r; setup(&r, QS_POL_QUAKESTOP, 50.0f, 2.5f);
+    ai_says(&r, 0);
+    for (int i = 0; i < 5; i++) {                  /* 1 s of strong road shaking */
+        struct qs_msg_shake s = shake(r.now, 0.3f);
+        qs_core_on_shake(&r.core, &s, r.now);
+        ai_says(&r, 0);
+        tick(&r, 20);
+    }
+    CHECK(r.core.dec.state == QS_ST_NORMAL, "state %s, want NORMAL (AI said road)", qs_state_name(r.core.dec.state));
+    CHECK(r.core.ai_blocked == 5, "ai_blocked %u, want 5", r.core.ai_blocked);
+    tick(&r, (QS_AI_STALE_MS + 100) / QS_TICK_MS); /* AI goes silent (crashed) */
+    struct qs_msg_shake s = shake(r.now, 0.3f);
+    qs_core_on_shake(&r.core, &s, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING (no AI -> raw rule)", qs_state_name(r.core.dec.state));
+
+    printf("AI2: strong shaking, AI confirms 1 s later -> stop at the confirmation\n");
+    setup(&r, QS_POL_QUAKESTOP, 50.0f, 2.5f);
+    ai_says(&r, 0);
+    for (int i = 0; i < 10; i++) {
+        struct qs_msg_shake s2 = shake(r.now, 0.2f);
+        qs_core_on_shake(&r.core, &s2, r.now);
+        ai_says(&r, i >= 5);
+        tick(&r, 20);
+        if (i == 4) CHECK(r.core.dec.state == QS_ST_NORMAL, "state %s before AI confirms", qs_state_name(r.core.dec.state));
+    }
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING after AI confirms", qs_state_name(r.core.dec.state));
+
+    printf("AI3: very strong shaking (0.6 g) counts even if the AI says road\n");
+    setup(&r, QS_POL_QUAKESTOP, 50.0f, 2.5f);
+    ai_says(&r, 0);
+    struct qs_msg_shake s3 = shake(r.now, 0.6f);
+    qs_core_on_shake(&r.core, &s3, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING", qs_state_name(r.core.dec.state));
+
+    printf("AI4: official warning + AI-confirmed own shaking = 2 votes -> stop\n");
+    setup(&r, QS_POL_QUAKESTOP, 60.0f, 2.5f);
+    struct qs_msg_alert a = alert(r.now, 5.0f, 5000);
+    qs_core_on_alert(&r.core, &a, r.now);
+    ai_says(&r, 1);
+    struct qs_msg_shake s4 = shake(r.now, 0.15f);
+    qs_core_on_shake(&r.core, &s4, r.now);
+    tick(&r, 1);
+    CHECK(r.core.dec.state == QS_ST_STOPPING, "state %s, want STOPPING", qs_state_name(r.core.dec.state));
+}
+
+/* The shipped model (qs_ai_weights.h) on fresh synthetic events, through the
+ * same rule aid uses: every quake confirmed, most road events not. */
+static void test_ai_model(void)
+{
+    printf("AI5: shipped model + rule on new synthetic events (%s)\n", qs_ai_model_info);
+    static float buf[3000];
+    struct qs_rng rng = { 99 };
+    int quake_ok = 0, road_fa = 0, nq = 60, nr = 0;
+    for (int kind = 0; kind < QS_SYN_COUNT; kind++) {
+        int count = kind == QS_SYN_QUAKE ? nq : 20;
+        for (int e = 0; e < count; e++) {
+            memset(buf, 0, sizeof buf);
+            float amp = kind == QS_SYN_QUAKE ? 0.1f + 0.5f * (float)qs_rng_u(&rng) : 0.1f + 0.6f * (float)qs_rng_u(&rng);
+            qs_synth(&rng, kind, buf, 3000, QS_AI_HIST + 100, amp);
+            struct qs_ai_vote v = { 0 };
+            int fired = 0;
+            for (int end = QS_AI_HIST; end <= 3000 && !fired; end += 20) {
+                float wp = 0, f[QS_AI_NFEAT], p = 0;
+                for (int i = end - QS_AI_WIN; i < end; i++) if ((buf[i] < 0 ? -buf[i] : buf[i]) > wp) wp = buf[i] < 0 ? -buf[i] : buf[i];
+                if (wp >= QS_AI_FLOOR_G) { qs_ai_features(buf + end - QS_AI_HIST, f); p = qs_ai_predict(f); }
+                fired = qs_ai_vote_update(&v, p, QS_AI_EVAL_MS) && wp >= 0.10f;
+            }
+            if (kind == QS_SYN_QUAKE) quake_ok += fired; else { nr++; road_fa += fired; }
+        }
+    }
+    printf("  quakes confirmed %d/%d, road events with a stop vote %d/%d\n", quake_ok, nq, road_fa, nr);
+    CHECK(quake_ok >= nq * 95 / 100, "only %d/%d quakes confirmed", quake_ok, nq);
+    CHECK(road_fa <= nr / 10, "%d/%d road events would vote", road_fa, nr);
+}
+
 static void test_never_speeds_up(void)
 {
     printf("R1: never speed up after a warning\n");
@@ -303,6 +396,8 @@ int main(void)
     test_s5_tunnel();
     test_s8_junction();
     test_route_file();
+    test_ai_gate();
+    test_ai_model();
     printf(failures ? "\n%d FAILURE(S)\n" : "\nALL TESTS PASSED\n", failures);
     return failures ? 1 : 0;
 }

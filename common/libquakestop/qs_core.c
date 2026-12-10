@@ -83,17 +83,26 @@ void qs_core_on_shake(struct qs_core *c, const struct qs_msg_shake *s, uint64_t 
         c->own_strong_now = strong;
         if (strong) {
             c->last_strong_shake_ms = now;
+            /* no AI (never heard, or silent too long): raw strong-shaking rule */
+            int ai_alive = c->last_ai_ms && now - c->last_ai_ms <= QS_AI_STALE_MS;
+            c->own_ai_ok = !ai_alive || c->ai_quake;
             /* very strong shaking counts whatever the AI says (design §8.4) */
             if (c->own_ai_ok || s->peak_g >= 0.5f)
                 c->dec.vote_ms[QS_SRC_OWN_IMU] = now;
+            else
+                c->ai_blocked++;
         }
     }
 }
 
 void qs_core_on_ai(struct qs_core *c, const struct qs_msg_ai *m, uint64_t now)
 {
-    (void)now;
-    c->own_ai_ok = m->is_quake ? 1 : 0;
+    c->last_ai_ms = now;
+    c->ai_quake = m->is_quake ? 1 : 0;
+    c->own_ai_ok = c->ai_quake;
+    /* the AI confirms while the car is already shaking hard: vote now */
+    if (c->ai_quake && c->own_strong_now)
+        c->dec.vote_ms[QS_SRC_OWN_IMU] = now;
 }
 
 /* Deceleration allowed now: gentle, or firm only if the follower is far. */

@@ -14,9 +14,12 @@
 #include <stdlib.h>
 #include <sys/iofunc.h>
 #include <sys/socket.h>
+#include <math.h>
 #include "qs_qnx.h"
+#include "qs_ai.h"
 
 static struct qs_shared *shm;
+static struct qs_ai_shared *ai;   /* NULL until sensord/superd created it */
 static const char *proc_name[QS_P_COUNT] = { "superd", "vehicled", "smrmd", "alertd",
                                              "sensord", "aid", "telemd" };
 static const char *rej_name[QS_REJ_COUNT] = { "ok", "bad_magic", "unapproved", "stale",
@@ -29,7 +32,7 @@ static int vote_on(const struct qs_shared *s, int src, uint64_t now)
 }
 
 /* ---------------- /dev/quakestop/status ---------------- */
-static char status_buf[2048];
+static char status_buf[3072];
 static int  status_len;
 
 static void format_status(void)
@@ -63,6 +66,16 @@ static void format_status(void)
                   vote_on(&s, QS_SRC_OWN_IMU, now), s.alerts_accepted);
     for (int i = 1; i < QS_REJ_COUNT; i++)
         n += snprintf(status_buf + n, sizeof status_buf - n, " %s %u", rej_name[i], s.alerts_rejected[i]);
+    if (!ai) ai = qs_ai_map(0);
+    if (ai) {
+        n += snprintf(status_buf + n, sizeof status_buf - n,
+                      "\nplan         %s\n"
+                      "AI           %s, smoothed score %.2f, %u windows, last %u us (max %u us)\n"
+                      "             road shaking kept from voting: %u\n"
+                      "model        %s",
+                      qs_plan_name(ai->plan), ai->is_quake ? "EARTHQUAKE" : "road / quiet", ai->smoothed,
+                      ai->evals, ai->last_eval_us, ai->max_eval_us, ai->ai_blocked, ai->model);
+    }
     n += snprintf(status_buf + n, sizeof status_buf - n, "\nprocess      heartbeat age   restarts\n");
     for (int p = 0; p < QS_P_COUNT; p++) {
         if (!s.heartbeat_ms[p]) continue;
@@ -206,7 +219,21 @@ int main(int argc, char **argv)
                           (unsigned long long)(now > s.heartbeat_ms[p] ? now - s.heartbeat_ms[p] : 0),
                           s.restarts[p]);
         }
-        n += snprintf(j + n, sizeof j - n, "}}");
+        n += snprintf(j + n, sizeof j - n, "}");
+        if (!ai) ai = qs_ai_map(0);
+        if (ai && n < (int)sizeof j - 300) {
+            float ipk = 0;                              /* own sensor, last 0.2 s */
+            for (int i = QS_AI_HIST - 20; i < QS_AI_HIST; i++)
+                if (fabsf(ai->hist[i]) > ipk) ipk = fabsf(ai->hist[i]);
+            if (now - ai->t_ms > 500) ipk = 0;
+            n += snprintf(j + n, sizeof j - n,
+                ",\"plan\":\"%s\",\"ipk\":%.3f,\"ai\":{\"p\":%.3f,\"s\":%.3f,\"q\":%u,"
+                "\"n\":%u,\"us\":%u,\"max\":%u,\"age\":%lld,\"blk\":%u}",
+                qs_plan_name(ai->plan), ipk, ai->score, ai->smoothed, ai->is_quake, ai->evals,
+                ai->last_eval_us, ai->max_eval_us,
+                ai->eval_t_ms ? (long long)now - (long long)ai->eval_t_ms : -1LL, ai->ai_blocked);
+        }
+        n += snprintf(j + n, sizeof j - n, "}");
         sendto(sock, j, (size_t)n, 0, (struct sockaddr *)&to, sizeof to);
         shm->heartbeat_ms[QS_P_TELEMD] = now;
     }

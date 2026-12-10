@@ -1,0 +1,93 @@
+# QuakeStop AI on QNX 8.0 (QEMU x86_64), 2026-12-10, log of superd + daemons (/tmp/qs.log)
+# 1) speed bump 0.3 g, 2) hard braking 0.4 g  -> AI says road, car keeps driving
+# 3) real earthquake record (OpenEEW pinotepa2018 device 000, CC BY-SA 4.0) scaled to 0.3 g -> AI confirms, car stops at a kerb spot
+# aid runs at priority 10 (lowest); sensord wakes it with a non-blocking pulse
+
+superd: started telemd (pid 45899807)
+superd: started vehicled (pid 45899808)
+superd: started smrmd (pid 45899809)
+superd: started alertd (pid 45899810)
+superd: started sensord (pid 45899811)
+superd: started aid (pid 45899812)
+aid: ready (quakestop/aid), priority 10, model: trained 2026-12-10 on 35730 synthetic windows; validation 94.8%; real quakes 36/36 records
+sensord: source 3 level 2 (STRONG), peak 0.182 g
+smrmd: strong own-sensor shaking NOT counted: AI says road (1 times)
+sensord: source 3 level 2 (STRONG), peak 0.109 g
+smrmd: strong own-sensor shaking NOT counted: AI says road (2 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (3 times)
+sensord: source 3 level 2 (STRONG), peak 0.181 g
+smrmd: strong own-sensor shaking NOT counted: AI says road (4 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (5 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (6 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (7 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (8 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (9 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (10 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (11 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (12 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (13 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (14 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (15 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (16 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (17 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (18 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (19 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (20 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (21 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (22 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (23 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (24 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (25 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (26 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (27 times)
+smrmd: strong own-sensor shaking NOT counted: AI says road (28 times)
+aid: EARTHQUAKE confirmed (smoothed 1.00, window peak 0.057 g, 160 us)
+sensord: source 3 level 2 (STRONG), peak 0.103 g
+smrmd: NORMAL -> STOPPING  (own strong shaking)
+smrmd: PLAN kerb spot (R7), stop target 1150.0 m (car at 1077.3 m, 60 km/h)
+sensord: source 3 level 2 (STRONG), peak 0.118 g
+sensord: source 3 level 2 (STRONG), peak 0.128 g
+sensord: source 3 level 2 (STRONG), peak 0.118 g
+sensord: source 3 level 2 (STRONG), peak 0.166 g
+sensord: source 3 level 2 (STRONG), peak 0.120 g
+sensord: source 3 level 2 (STRONG), peak 0.114 g
+sensord: source 3 level 2 (STRONG), peak 0.202 g
+sensord: source 3 level 2 (STRONG), peak 0.115 g
+sensord: source 3 level 2 (STRONG), peak 0.175 g
+sensord: source 3 level 2 (STRONG), peak 0.151 g
+sensord: source 3 level 2 (STRONG), peak 0.247 g
+smrmd: STOPPING -> HOLD  (car stopped)
+sensord: source 3 level 2 (STRONG), peak 0.199 g
+aid: no data for 1 s, decision reset
+smrmd: HOLD -> LEAVE_READY  (shaking ended)
+
+# cat /dev/quakestop/status at the end
+QuakeStop status
+state        LEAVE_READY (for 3.4 s)
+car          pos 1150.7 m, speed 0.0 km/h, accel 0.00 m/s^2, HAZARDS, PARK BRAKE
+follower     gap 2.0 m, speed 0.0 km/h
+stop target  1150.0 m
+votes        official 0, roadside 0, own sensor 0
+alerts       accepted 0, rejected: bad_magic 0 unapproved 0 stale 0 replay 0 implausible 0 forged 0
+plan         -
+AI           road / quiet, smoothed score 1.00, 242 windows, last 124 us (max 445 us)
+             road shaking kept from voting: 28
+model        trained 2026-12-10 on 35730 synthetic windows; validation 94.8%; real quakes 36/36 records
+process      heartbeat age   restarts
+  superd            9 ms   0
+  vehicled          7 ms   0
+  smrmd             6 ms   0
+  alertd           12 ms   0
+  sensord           6 ms   0
+  aid             387 ms   0
+  telemd            6 ms   0
+
+# pidin (priorities)
+45891613 ./superd                                                                          62f 
+45899807 data/home/qnxuser/qnx-hackathon/bin/telemd                                         8f 
+45899807 data/home/qnxuser/qnx-hackathon/bin/telemd                                        10f 
+45899808 data/home/qnxuser/qnx-hackathon/bin/vehicled                                      55f 
+45899809 data/home/qnxuser/qnx-hackathon/bin/smrmd                                         55f 
+45899810 data/home/qnxuser/qnx-hackathon/bin/alertd                                        50f 
+45899811 data/home/qnxuser/qnx-hackathon/bin/sensord                                       45f 
+45899812 data/home/qnxuser/qnx-hackathon/bin/aid                                           10f 

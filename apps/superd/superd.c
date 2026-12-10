@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <sys/wait.h>
 #include "qs_qnx.h"
+#include "qs_ai.h"
 
 extern char **environ;
 
@@ -40,6 +41,7 @@ static struct child kids[] = {
     { "smrmd",    QS_P_SMRMD,    QS_HEARTBEAT_LIMIT_MS, {0}, 0, 0, 0 },
     { "alertd",   QS_P_ALERTD,   250,                   {0}, 0, 0, 0 },
     { "sensord",  QS_P_SENSORD,  300,                   {0}, 0, 0, 0 },
+    { "aid",      QS_P_AID,      2000,                  {0}, 0, 0, 0 },
     { "telemd",   QS_P_TELEMD,   1000,                  {0}, 0, 0, 0 },
 };
 #define NKIDS (int)(sizeof kids / sizeof kids[0])
@@ -111,16 +113,21 @@ int main(int argc, char **argv)
 
     /* Fresh shared memory for a new run (old decision state must not leak in). */
     shm_unlink(QS_SHM_NAME);
+    shm_unlink(QS_AI_SHM_NAME);
     shm = qs_shm_map(1);
     if (!shm) { perror("superd: shm"); return 1; }
+    if (!qs_ai_map(1)) perror("superd: /qs_ai");
     if (geteuid() == 0) {
         /* the daemons run as the normal user (see below): give them the memory */
         const char *su = getenv("SUDO_UID"), *sg = getenv("SUDO_GID");
-        int fd = shm_open(QS_SHM_NAME, O_RDWR, 0);
-        if (fd < 0 || fchown(fd, su ? (uid_t)atoi(su) : 1000, sg ? (gid_t)atoi(sg) : 1000) != 0 ||
-            fchmod(fd, 0660) != 0)
-            perror("superd: cannot hand /qs_state to the normal user");
-        if (fd >= 0) close(fd);
+        const char *names[2] = { QS_SHM_NAME, QS_AI_SHM_NAME };
+        for (int i = 0; i < 2; i++) {
+            int fd = shm_open(names[i], O_RDWR, 0);
+            if (fd < 0 || fchown(fd, su ? (uid_t)atoi(su) : 1000, sg ? (gid_t)atoi(sg) : 1000) != 0 ||
+                fchmod(fd, 0660) != 0)
+                fprintf(stderr, "superd: cannot hand %s to the normal user\n", names[i]);
+            if (fd >= 0) close(fd);
+        }
     }
 
     /* Build each child's command line. */

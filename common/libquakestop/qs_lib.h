@@ -97,7 +97,10 @@ struct qs_core {
     uint32_t policy;                 /* enum qs_policy                       */
     uint64_t last_strong_shake_ms;   /* own-sensor strong shaking            */
     int      own_strong_now;
-    int      own_ai_ok;              /* AI agrees it is a quake              */
+    int      own_ai_ok;              /* own sensor may vote: AI says quake, or no AI */
+    int      ai_quake;               /* last AI decision                     */
+    uint64_t last_ai_ms;             /* 0 = no AI heard; silent > QS_AI_STALE_MS = no AI */
+    uint32_t ai_blocked;             /* strong own shaking the AI kept from voting */
     uint32_t plan;                   /* enum qs_plan, set when STOPPING starts */
 };
 
@@ -107,5 +110,35 @@ void qs_core_on_shake(struct qs_core *c, const struct qs_msg_shake *s, uint64_t 
 void qs_core_on_ai(struct qs_core *c, const struct qs_msg_ai *m, uint64_t now_ms);
 /* One control tick: returns the command for the car. */
 struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t now_ms);
+
+/* ---------------- AI: earthquake vs road (qs_ai_*.c, qs_synth.c) ---------------- */
+#define QS_AI_RATE_HZ  100
+#define QS_AI_WIN      256       /* analysed window: 2.56 s                    */
+#define QS_AI_HIST     1000      /* history: 10 s (long-context feature)       */
+#define QS_AI_NFEAT    15
+#define QS_AI_HIDDEN   16
+extern const char *qs_ai_feature_names[QS_AI_NFEAT];
+/* hist: QS_AI_HIST samples of one horizontal axis in g, newest last */
+void  qs_ai_features(const float *hist, float *f);
+/* P(earthquake) from the features, 0..1 (weights in qs_ai_weights.h) */
+float qs_ai_predict(const float *f);
+extern const char *qs_ai_model_info;
+#define QS_AI_EVAL_MS     200    /* the AI scores a window every 0.2 s          */
+#define QS_AI_CONFIRM_MS  2000   /* smoothed score must hold this long          */
+#define QS_AI_EMA         0.5f   /* smoothing per evaluation                    */
+#define QS_AI_FLOOR_G     0.02f  /* quieter windows are not scored (score 0)    */
+#define QS_AI_STALE_MS    3000   /* no AI message this long = raw rule only     */
+struct qs_ai_vote { float ema; uint32_t above_ms, below_ms; int quake; };
+int qs_ai_vote_update(struct qs_ai_vote *v, float p, uint32_t dt_ms);
+
+enum qs_synth_kind { QS_SYN_QUAKE = 0, QS_SYN_POTHOLE, QS_SYN_SPEED_BUMP, QS_SYN_ROUGH_ROAD,
+                     QS_SYN_RAIL_JOINTS, QS_SYN_BRAKING, QS_SYN_DOOR_SLAM, QS_SYN_COUNT };
+struct qs_rng { uint64_t s; };
+double qs_rng_u(struct qs_rng *r);              /* uniform 0..1   */
+double qs_rng_n(struct qs_rng *r);              /* normal(0, 1)   */
+/* Synthetic 100 Hz record in buf[n] (g); the event starts at sample `start`.
+ * amp: event amplitude in g. Returns the peak after start. */
+float qs_synth(struct qs_rng *r, int kind, float *buf, int n, int start, float amp);
+const char *qs_synth_name(int kind);
 
 #endif
