@@ -146,6 +146,37 @@ def build_actions(route_file, start_pos):
 
 
 running = set()
+MAPS = os.path.join(ROOT, 'assets', 'maps')
+PREVIEW = {'on': False}
+
+
+def route_files():
+    return sorted(f for f in os.listdir(MAPS) if f.endswith('.route'))
+
+
+def run_scenario(route_file, pos, kmh, eta):
+    """Start one scenario. With --preview the host preview (tools/hostpreview, not QNX)
+    runs it; otherwise QuakeStop is restarted on the QNX target and the warning and
+    shaking are injected with the normal tools. Every value was checked by the caller."""
+    title = f'Scenario: {route_file} from {pos} m at {kmh} km/h, ' + (f'warning {eta} s before the shaking' if eta else 'no warning')
+    if PREVIEW['on']:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.sendto(f'RUN {route_file} {pos} {kmh} {eta}'.encode(), ('127.0.0.1', 47050))
+        log('cmd', '▶ ' + title + ' (host preview)')
+        running.discard('scenario')
+        return
+    py = sys.executable
+    al = [py, os.path.join(HERE, 'inject_alerts.py')]
+    sh = [py, os.path.join(HERE, 'inject_shake.py')]
+    run_action('scenario', title + ' — restarting QuakeStop',
+               [[os.path.join(ROOT, 'scripts', 'qs-restart.sh'), route_file, str(pos), str(kmh)]])
+    running.add('scenario')
+    time.sleep(2)
+    if eta:
+        run_action('scenario', 'warning + shaking', [al + ['valid', '--eta', str(eta)], sh + ['--s-at', str(eta), '--peak', '0.35']])
+    else:
+        run_action('scenario', 'shaking, no warning', [sh + ['--s-at', '2', '--peak', '0.35']])
+
 
 
 def run_action(key, title, cmds):
@@ -190,10 +221,20 @@ def make_handler(route_json, actions):
         def do_GET(self):
             if self.path == '/':
                 self.send(200, 'text/html; charset=utf-8', open(page_path, 'rb').read())
+            elif self.path in ('/v2', '/3d', '/v3', '/qnx'):
+                self.send(200, 'text/html; charset=utf-8', open(os.path.join(HERE, 'dashboard3d.html'), 'rb').read())
             elif self.path == '/passenger':
                 self.send(200, 'text/html; charset=utf-8', open(os.path.join(HERE, 'passenger.html'), 'rb').read())
             elif self.path == '/route':
                 self.send(200, 'application/json', route_json)
+            elif self.path == '/routes':
+                self.send(200, 'application/json', json.dumps(route_files()).encode())
+            elif self.path.startswith('/route?name='):
+                name = self.path.split('=', 1)[1]
+                if name not in route_files():
+                    self.send(404, 'text/plain', b'unknown route')
+                    return
+                self.send(200, 'application/json', json.dumps(load_route(os.path.join(MAPS, name))).encode())
             elif self.path == '/history':
                 with lock:
                     body = json.dumps(history).encode()
@@ -224,6 +265,31 @@ def make_handler(route_json, actions):
                 self.send(404, 'text/plain', b'not found')
 
         def do_POST(self):
+            if self.path == '/scenario':
+                origin = self.headers.get('Origin', '')
+                if origin and not origin.endswith(f':{self.server.server_port}'):
+                    self.send(403, 'text/plain', b'forbidden')
+                    return
+                try:
+                    n = int(self.headers.get('Content-Length', '0'))
+                    q = json.loads(self.rfile.read(min(n, 2000)) or b'{}')
+                    rf = str(q.get('route', ''))
+                    pos = int(float(q.get('pos', 0)))
+                    kmh = int(float(q.get('kmh', 60)))
+                    eta = int(float(q.get('eta', 9)))
+                except (ValueError, TypeError):
+                    self.send(400, 'text/plain', b'bad scenario')
+                    return
+                if rf not in route_files() or not (0 <= pos <= 20000) or not (10 <= kmh <= 130) or not (0 <= eta <= 30):
+                    self.send(400, 'text/plain', b'bad scenario')
+                    return
+                if 'scenario' in running:
+                    self.send(409, 'text/plain', b'already running')
+                    return
+                running.add('scenario')
+                threading.Thread(target=run_scenario, args=(rf, pos, kmh, eta), daemon=True).start()
+                self.send(200, 'text/plain', b'ok')
+                return
             key = self.path.rsplit('/', 1)[-1]
             if not self.path.startswith('/run/') or key not in actions:
                 self.send(404, 'text/plain', b'unknown action')
@@ -273,7 +339,10 @@ def main():
     ap.add_argument('--start-pos', default=None, help='car start(s) for the Restart buttons, e.g. 700,150 (m)')
     ap.add_argument('--no-actions', action='store_true', help='no demo buttons')
     ap.add_argument('--no-console', action='store_true', help='do not follow the QNX log over ssh')
+    ap.add_argument('--preview', action='store_true',
+                    help='scenarios go to the host preview (tools/hostpreview, not QNX) instead of the QNX target')
     a = ap.parse_args()
+    PREVIEW['on'] = a.preview
 
     route = load_route(a.route)
     if a.start_pos:

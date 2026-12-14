@@ -305,6 +305,63 @@ static void test_s3_drive_off_short_bridge(void)
     CHECK(vmax <= v0 + 0.01f, "sped up (%.2f > %.2f)", vmax, v0);
 }
 
+#if QS_KEEP_SPEED_IN_ZONES
+/* R8: run until stopped, for up to `secs`; returns the lowest speed seen while
+ * the car was still inside the zone that ends at `zone_end`. */
+static float run_through_zone(struct run *r, int secs, double zone_end)
+{
+    float vmin = 1e9f;
+    for (int i = 0; i < secs * 100 && r->core.dec.state != QS_ST_HOLD; i++) {
+        tick(r, 1);
+        if (r->v.car.pos_m < zone_end && r->v.car.speed_mps < vmin) vmin = r->v.car.speed_mps;
+    }
+    return vmin;
+}
+
+static void test_s4_long_bridge_crawl(void)
+{
+    printf("S4: on a long bridge, 3 s warning -> keep speed to the end of the bridge, stop after it (R8)\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 500, 2500, QS_SEG_BRIDGE);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 1000);
+    float v0 = r.v.car.speed_mps;
+    confirmed_warning(&r, 3000);
+    float vmin = run_through_zone(&r, 200, 2500 + QS_FALL_ZONE_M);
+    report("QuakeStop", &r);
+    CHECK(r.core.plan == QS_PLAN_DRIVE_OFF_BRIDGE, "plan '%s'", qs_plan_name(r.core.plan));
+    CHECK(r.v.car.pos_m >= 2500 + QS_FALL_ZONE_M, "stopped at %.1f m, still in the fall zone", r.v.car.pos_m);
+    CHECK(vmin >= v0 - 0.2f, "slowed down on the bridge (%.1f km/h)", vmin * 3.6f);
+    CHECK(!r.v.rear_end, "rear-end collision");
+
+    printf("S4b: driving off a bridge, then shaking starts -> keep going, stop after the bridge (R8)\n");
+    struct run q; road_with(&q, 5000, 50);
+    qs_route_add_segment(&q.route, 500, 900, QS_SEG_BRIDGE);
+    setup_at(&q, QS_POL_QUAKESTOP, 60, 2.0f, 700);
+    confirmed_warning(&q, 20000);
+    tick(&q, 101);
+    struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU, .level = 2,
+                              .peak_g = 0.3f, .t_ms = q.now };
+    qs_core_on_shake(&q.core, &s, q.now);
+    run_through_zone(&q, 60, 900 + QS_FALL_ZONE_M);
+    report("QuakeStop", &q);
+    CHECK(q.core.plan == QS_PLAN_DRIVE_OFF_BRIDGE, "plan '%s', want drive off", qs_plan_name(q.core.plan));
+    CHECK(q.v.car.pos_m >= 900 + QS_FALL_ZONE_M, "stopped at %.1f m, on the bridge", q.v.car.pos_m);
+}
+
+static void test_s9_junction_keep_speed(void)
+{
+    printf("S9: warning inside a junction zone -> keep speed through it, slow down after (R8)\n");
+    struct run r; road_with(&r, 5000, 50);
+    qs_route_add_segment(&r.route, 395, 405, QS_SEG_JUNCTION);
+    setup_at(&r, QS_POL_QUAKESTOP, 60, 2.0f, 380);
+    float v0 = r.v.car.speed_mps;
+    confirmed_warning(&r, 10000);
+    float vmin = run_through_zone(&r, 60, 405 + QS_JUNCTION_ZONE_M);
+    report("QuakeStop", &r);
+    CHECK(vmin >= v0 - 0.2f, "slowed down in the junction zone (%.1f km/h)", vmin * 3.6f);
+    CHECK(!qs_route_no_stop(&r.route, r.v.car.pos_m), "stopped in a no-stop zone (%.1f m)", r.v.car.pos_m);
+}
+#else
 static void test_s4_long_bridge_crawl(void)
 {
     printf("S4: on a long bridge, 3 s warning -> crawl and stop in lane\n");
@@ -334,6 +391,7 @@ static void test_s4_long_bridge_crawl(void)
     CHECK(q.core.plan == QS_PLAN_CRAWL_IN_LANE, "plan '%s', want crawl", qs_plan_name(q.core.plan));
     CHECK(q.v.car.pos_m < 900, "kept driving over the bridge during shaking (%.1f m)", q.v.car.pos_m);
 }
+#endif
 
 static void test_s5_tunnel(void)
 {
@@ -350,7 +408,11 @@ static void test_s5_tunnel(void)
     report("QuakeStop", &r);
     CHECK(r.core.plan == QS_PLAN_TUNNEL_EXIT, "plan '%s'", qs_plan_name(r.core.plan));
     CHECK(r.v.car.pos_m >= 1500 + QS_TUNNEL_MOUTH_M, "stopped at %.1f m, inside tunnel or mouth", r.v.car.pos_m);
+#if QS_KEEP_SPEED_IN_ZONES
+    CHECK(vmax_late >= 60 / 3.6f - 0.2f, "slowed down in the tunnel (%.1f km/h), R8 keeps speed", vmax_late * 3.6f);
+#else
     CHECK(vmax_late <= QS_TUNNEL_MPS + 0.1f, "tunnel speed %.1f km/h > 40", vmax_late * 3.6f);
+#endif
 }
 
 static void test_s8_junction(void)
@@ -433,6 +495,9 @@ int main(void)
     test_s2b_warn_does_not_enter();
     test_s3_drive_off_short_bridge();
     test_s4_long_bridge_crawl();
+#if QS_KEEP_SPEED_IN_ZONES
+    test_s9_junction_keep_speed();
+#endif
     test_s5_tunnel();
     test_s8_junction();
     test_route_file();

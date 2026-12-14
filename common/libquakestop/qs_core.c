@@ -4,7 +4,8 @@
  *
  * The stop-place planner (rules R2-R7, design §7) lives in plan_stop():
  * no-stop zones around bridges, overpasses, tunnels and junctions, the
- * bridge drive-off rule and the tunnel exit rule.
+ * bridge drive-off rule and the tunnel exit rule. R8 (QS_KEEP_SPEED_IN_ZONES):
+ * inside a no-stop zone the car keeps its speed and stops only after the zone.
  */
 #include <math.h>
 #include <string.h>
@@ -170,7 +171,16 @@ static double before_target(const struct qs_route *r, const struct qs_car *car, 
     return t >= 0 ? t : limit;
 }
 
-/* Stop-place planner (design §7, rules R2-R7). Returns a route position, or
+#if QS_KEEP_SPEED_IN_ZONES
+/* R8: end of the no-stop zone the car is in, or -1 if it is not in one. */
+static double zone_exit(const struct qs_route *r, double pos)
+{
+    if (!r || !qs_route_no_stop(r, pos)) return -1.0;
+    return qs_route_first_free(r, pos);
+}
+#endif
+
+/* Stop-place planner (design §7, rules R2-R8). Returns a route position, or
  * -1 = "stop in lane as soon as follower-safe braking allows". */
 static double plan_stop(struct qs_core *c, const struct qs_car *car, uint64_t now)
 {
@@ -192,6 +202,18 @@ static double plan_stop(struct qs_core *c, const struct qs_car *car, uint64_t no
     const struct qs_segment *here = qs_route_segment_at(r, pos);
     int here_type = here ? here->type : QS_SEG_ROAD;
 
+#if QS_KEEP_SPEED_IN_ZONES
+    /* R8: in a no-stop zone, keep the speed to the end of the zone, then stop
+     * at the first place gentle braking reaches after it. */
+    double exit_m = zone_exit(r, pos);
+    if (exit_m >= 0) {
+        c->plan = here_type == QS_SEG_BRIDGE   ? QS_PLAN_DRIVE_OFF_BRIDGE
+                : here_type == QS_SEG_TUNNEL   ? QS_PLAN_TUNNEL_EXIT
+                : here_type == QS_SEG_OVERPASS ? QS_PLAN_PASS_OVERPASS : QS_PLAN_KERB_SPOT;
+        uint32_t lane_plan = c->plan == QS_PLAN_KERB_SPOT ? QS_PLAN_IN_LANE : c->plan;
+        return spot_or_lane(r, exit_m + v * v / (2.0 * QS_DECEL_GENTLE), &c->plan, lane_plan);
+    }
+#endif
     if (here_type == QS_SEG_BRIDGE) {                                   /* R3 */
         qs_route_zone(here, &lo, &hi);
         double t_clear = v > 0.5 ? (hi - pos) / v : 1e9;
@@ -227,6 +249,12 @@ static double plan_stop(struct qs_core *c, const struct qs_car *car, uint64_t no
         }
         if (pos + stop_dist > limit) {
             /* Too close to stop before it: apply the rule for being on it. */
+#if QS_KEEP_SPEED_IN_ZONES
+            c->plan = next->type == QS_SEG_BRIDGE ? QS_PLAN_DRIVE_OFF_BRIDGE
+                    : next->type == QS_SEG_TUNNEL ? QS_PLAN_TUNNEL_EXIT : QS_PLAN_PASS_OVERPASS;
+            return spot_or_lane(r, qs_route_first_free(r, hi) + v * v / (2.0 * QS_DECEL_GENTLE),
+                                &c->plan, c->plan);
+#endif
             if (next->type == QS_SEG_BRIDGE) {
                 double t_clear = v > 0.5 ? (hi - pos) / v : 1e9;
                 if (t_clear + QS_DRIVE_OFF_MARGIN_S < T && !c->own_strong_now) {
@@ -288,8 +316,9 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
         break;
 
     case QS_ST_STOPPING:
-        /* R3: shaking started while driving off a bridge -> the deck ahead may be gone */
-        if (c->plan == QS_PLAN_DRIVE_OFF_BRIDGE && c->own_strong_now && c->route) {
+        /* R3: shaking started while driving off a bridge -> the deck ahead may be gone
+         * (replaced by R8: the car keeps going until it is off the bridge) */
+        if (!QS_KEEP_SPEED_IN_ZONES && c->plan == QS_PLAN_DRIVE_OFF_BRIDGE && c->own_strong_now && c->route) {
             const struct qs_segment *g = qs_route_segment_at(c->route, car->pos_m);
             if (g && g->type == QS_SEG_BRIDGE) {
                 c->plan = QS_PLAN_CRAWL_IN_LANE;
@@ -333,6 +362,12 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
         cmd.hazards = 1;
         cmd.target_speed_mps = fminf(car->speed_mps, QS_WARN_SPEED_MPS);   /* R1: never faster */
         cmd.max_decel_mps2 = QS_DECEL_GENTLE;
+#if QS_KEEP_SPEED_IN_ZONES
+        if (c->policy == QS_POL_QUAKESTOP && zone_exit(c->route, car->pos_m) >= 0) {   /* R8 */
+            cmd.target_speed_mps = car->speed_mps;
+            break;
+        }
+#endif
         /* R2: do not enter a bridge, tunnel or underpass while warned. */
         const struct qs_segment *here = c->route ? qs_route_segment_at(c->route, car->pos_m) : NULL;
         const struct qs_segment *next = c->route && c->policy == QS_POL_QUAKESTOP
@@ -370,6 +405,14 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
     case QS_ST_STOPPING: {
         cmd.hazards = 1;
         cmd.pull_to_kerb = 1;
+#if QS_KEEP_SPEED_IN_ZONES
+        if (c->policy == QS_POL_QUAKESTOP && zone_exit(c->route, car->pos_m) >= 0 &&
+            car->speed_mps > 0.1f) {                                          /* R8 */
+            cmd.target_speed_mps = fmaxf(car->speed_mps, QS_CRAWL_MPS);
+            cmd.max_decel_mps2 = QS_DECEL_GENTLE;
+            break;
+        }
+#endif
         double target = c->dec.stop_target_m;
         if (target > car->pos_m + 0.5) {
             /* brake so that we arrive at the target: v^2 = 2 a d, aiming a little

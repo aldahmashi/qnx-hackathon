@@ -36,6 +36,13 @@ struct qs_route {
 #define QS_DRIVE_OFF_MARGIN_S 2.0  /* R3: clear the bridge 2 s before the S-wave */
 #define QS_STOP_MARGIN_M     5.0   /* stop this far short of a no-stop zone             */
 #define QS_AIM_SHORT_M       1.5   /* braking aims this far short of any stop target     */
+/* R8 (added 15 Dec): inside any no-stop zone (bridge, tunnel, overpass, junction)
+ * the car keeps its speed and only slows down and stops after it leaves the
+ * zone. Replaces the R3 bridge crawl and the R4 40 km/h tunnel cap.
+ * Build with -DQS_KEEP_SPEED_IN_ZONES=0 for the old behaviour. */
+#ifndef QS_KEEP_SPEED_IN_ZONES
+#define QS_KEEP_SPEED_IN_ZONES 1
+#endif
 
 int  qs_route_load(struct qs_route *r, const char *path);      /* 0 = ok */
 void qs_route_straight(struct qs_route *r, double length_m);   /* plain road */

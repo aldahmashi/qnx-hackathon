@@ -1,0 +1,57 @@
+# Scenario route (illustrative): a city street with signalised junctions.
+name City street
+seg 0 2400 road
+seg 250 270 junction
+seg 560 580 junction
+seg 870 890 junction
+seg 1180 1200 junction
+seg 1490 1510 junction
+seg 1800 1820 junction
+seg 2110 2130 junction
+spot 50
+spot 100
+spot 150
+spot 200
+spot 250
+spot 300
+spot 350
+spot 400
+spot 450
+spot 500
+spot 550
+spot 600
+spot 650
+spot 700
+spot 750
+spot 800
+spot 850
+spot 900
+spot 950
+spot 1000
+spot 1050
+spot 1100
+spot 1150
+spot 1200
+spot 1250
+spot 1300
+spot 1350
+spot 1400
+spot 1450
+spot 1500
+spot 1550
+spot 1600
+spot 1650
+spot 1700
+spot 1750
+spot 1800
+spot 1850
+spot 1900
+spot 1950
+spot 2000
+spot 2050
+spot 2100
+spot 2150
+spot 2200
+spot 2250
+spot 2300
+spot 2350

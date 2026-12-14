@@ -194,6 +194,7 @@ ssh -t qnx 'cd qnx-hackathon/bin && sudo ./superd -b . -r ../assets/maps/baybrid
 
 tools/dashboard.py -r assets/maps/baybridge.route --bind 0.0.0.0   # terminal 3, then open http://<WSL IP>:8080
                                                     # passenger screen: http://<WSL IP>:8080/passenger
+                                                    # 3D view: /v2 (simple) and /v3 (with QNX process details)
                                                     # (WSL IP: hostname -I; the first address)
 tools/inject_alerts.py valid --eta 10               # an earthquake warning, S-wave in 10 s
 tools/inject_shake.py --s-at 1                      # the car's own sensor feels the shaking
