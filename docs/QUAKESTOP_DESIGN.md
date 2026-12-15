@@ -104,7 +104,7 @@ In short, the patents do not stop you from building this for the hackathon. This
 | S1 | City street, warning with 10 s to the S-wave, a car following closely | Hazards on, gentle slowing that the follower can match, pull to the kerb away from the junction, stop before the shaking |
 | S2 | Approaching an overpass or a bridge, 8 s of warning | Do not enter; stop before it, outside the area where it could fall |
 | S3 | On a short bridge, 8 s of warning, no shaking yet | Keep speed (never speed up), drive off the bridge, stop after it |
-| S4 | On a long bridge, 3 s of warning, deck section fallen ahead (Bay Bridge 1989) | Do not try to drive off; slow to a crawl and stop in lane with hazards |
+| S4 | On a long bridge, 3 s of warning, then strong shaking (Bay Bridge 1989: a deck section fell and a driver drove into the gap at speed) | Never stop on the deck. Before the shaking keep speed and drive off; once it shakes, slow gently to 20 km/h and roll off, so the car can stop within ~8 m of a gap it sees (R8, R8b) |
 | S5 | Inside a tunnel | Do not stop inside; continue slowly to the exit, then go well past the tunnel mouth (rockfall zone) before stopping |
 | S6 | No warning at all (car is near the epicentre, the "blind zone"), strong shaking starts | Own sensor detects strong shaking; go straight to the safe stop |
 | S7 | Fake or wrong warning ("M7.7" from an unknown source; China pushed an M4.7 as M7.7 in Aug 2026 ([Xinhua](https://www.news.cn/politics/20260826/b5451f703436413fa6b6b7635642bfb5/c.html))) | Only the cheap step (hazards, gentle slowing); no full stop without confirmation; cancel after the expected arrival time passes |
@@ -121,7 +121,7 @@ In short, the patents do not stop you from building this for the hackathon. This
 | F1 | Warning receiver | **Must** | Accepts warnings only from approved sources. Rejects old (stale), repeated (replayed) or out-of-order messages. Computes time left until the S-wave reaches the car |
 | F2 | Stage 1 "Warn" | **Must** | Within one control tick: hazard lights on, passenger message, no speeding up, gentle slowing that is safe for cars behind, and no entering bridges, tunnels or underpasses |
 | F3 | Safe stop-place planner | **Must** | Uses the map to pick where to stop: kerb side, never on or under a structure, never in a tunnel or its mouth, never at a junction |
-| F4 | Bridge and tunnel rules | **Must** | The fixed bridge rule (drive off only if it is safe in time; otherwise crawl and stop) and the tunnel rule (continue to the exit, then past the mouth) |
+| F4 | Bridge and tunnel rules | **Must** | Never stop on a bridge, in a tunnel or under an overpass: drive on and stop after it (R8); on a bridge that is shaking, at 20 km/h (R8b). The tunnel rule continues to the exit, then past the mouth |
 | F5 | Confirmation by voting | **Must** | Full stop needs 2 of 3 sources (official warning, roadside station, own sensor), or strong shaking measured by the car itself |
 | F6 | False-alarm cancel | **Must** | Cancels and resumes if an official cancel arrives, or if nothing confirms the quake by the expected arrival time plus a margin |
 | F7 | After-shaking behaviour | **Must** | Hold, doors unlocked, status report, careful resume (crawl, dark lights treated as all-way stops, avoid bridges) |
@@ -190,13 +190,15 @@ The planner looks at:
 |---|---|---|
 | R1 | **Never speed up** after a warning | Police rules; more speed means longer stopping distance |
 | R2 | **Never enter** a bridge, tunnel or underpass after a warning. If the car can stop before the entry with gentle braking, plan the stop **before** it, at least 30 m short of an overpass or bridge (outside the area where it could fall) | Cypress Viaduct, Bay Bridge, Hanshin Expressway |
-| R3 | **Already on a bridge:** keep speed and drive off **only if** both are true: (a) time to clear the bridge + 2 s margin < `T`, and (b) own sensor feels no shaking yet. Then stop after the bridge, outside the fall zone. **Otherwise** slow to a crawl (10 km/h or less) and stop in the lane with hazards | The council's fix. The Bay Bridge driver died driving on into a fallen gap. During shaking the car cannot know if the deck ahead is still there |
-| R4 | **Already inside a tunnel:** do not stop inside if possible. Continue at reduced speed (40 km/h or less) to the exit, then go at least 100 m past the tunnel mouth before stopping. If traffic ahead has stopped or the road is blocked, slow and stop in the lane with hazards and lights on | People trapped inside Hualien's tunnels; rockfall killed a driver near a tunnel mouth (check). A US patent family also says to drive through a tunnel before stopping (check) |
+| R3 | *(15 Dec: replaced by R8/R8b, kept behind `-DQS_KEEP_SPEED_IN_ZONES=0`)* **Already on a bridge:** keep speed and drive off **only if** both are true: (a) time to clear the bridge + 2 s margin < `T`, and (b) own sensor feels no shaking yet. Then stop after the bridge, outside the fall zone. **Otherwise** slow to a crawl (10 km/h or less) and stop in the lane with hazards | The council's fix. The Bay Bridge driver died driving on into a fallen gap. During shaking the car cannot know if the deck ahead is still there |
+| R4 | **Already inside a tunnel:** do not stop inside if possible. Continue (15 Dec, R8: at the current speed, never faster; was 40 km/h or less) to the exit, then go at least 100 m past the tunnel mouth before stopping. If traffic ahead has stopped or the road is blocked, slow and stop in the lane with hazards and lights on | People trapped inside Hualien's tunnels; rockfall killed a driver near a tunnel mouth (check). A US patent family also says to drive through a tunnel before stopping (check) |
 | R5 | **Under an overpass or sign gantry:** never stop under it. Stop before it if possible; if already under it, pass it first | Police rules (California, Japan) |
 | R6 | **Junctions:** never stop within 30 m of a junction or on a rail crossing | Kanagawa police |
 | R7 | **Pick the stop spot:** the first kerb-side spot ahead that passes R2–R6 and can be reached before `T` with follower-safe braking (7.3). If none can be reached, stop in the lane with hazards on | ISO 23793-1 allows an in-lane stop as the minimal manoeuvre (check) |
-| R8 | **During strong shaking:** never start moving again, never change lanes except toward the kerb at low speed | Shaking makes steering hard (JMA) |
-| R9 | **After the shaking:** move only at a crawl, and only if "road intact ahead" covers more than the stopping distance. If not, stay stopped, unlock the doors and call for help | Avoids driving into damage that cannot be seen |
+| R8 | **Inside any no-stop zone** (bridge, tunnel, overpass, junction): keep the current speed (never faster) to the end of the zone, then slow gently and stop after it. Code: `QS_KEEP_SPEED_IN_ZONES` | USGS: "DO NOT stop on or under a bridge or overpass"; Cal OES: avoid bridges, overpasses and tunnels |
+| R8b | **Exception on a bridge that is shaking:** once strong shaking is felt on the deck, or so close to it that braking would not reach 20 km/h first, slow gently (≤ 2 m/s², no sudden braking) to 20 km/h and roll off; stop on the deck only if the lane is blocked. Code: `QS_BRIDGE_SHAKE_SLOW` | Bridges fail at joints and seats, leaving gaps and steps (FHWA-HRT-11-029/030; Caltrans raised seat widths 12 → 18 → 24 in). The 1989 Bay Bridge death was a car at speed into the gap. USGS: "stop, but carefully" and "watch for … bumps in the road at bridge approaches"; Japan NPA/FDMA: no sudden braking. Stopping distance at 2 m/s²: 69 m from 60 km/h, 8 m from 20 km/h. **20 km/h is our engineering choice; no authority gives a number.** Japan's NEXCO says to stop on the shoulder and makes no bridge exception: we follow USGS here |
+| R10 | **During strong shaking:** never start moving again, never change lanes except toward the kerb at low speed | Shaking makes steering hard (JMA) |
+| R11 | **After the shaking:** move only at a crawl, and only if "road intact ahead" covers more than the stopping distance. If not, stay stopped, unlock the doors and call for help | Avoids driving into damage that cannot be seen |
 
 ### 7.3 Braking that is safe for the car behind
 A sudden hard stop can cause a rear-end crash, which you raised in the meeting. Starting values, to tune in the simulator:
@@ -312,7 +314,7 @@ Numbers in brackets are starting SCHED_FIFO priorities. **Don't copy Headstart's
 | `telemd` | C | Reads `/qs_state` read-only at low priority and sends JSON lines over UDP to the dashboard. Telemetry can never slow the control path |
 | `qs_sim` | C | Not a daemon. Batch simulator: runs thousands of random scenarios through the **same** `libquakestop` code, faster than real time, and writes CSV logs for `make evidence` |
 
-**`libquakestop` (plain C, no QNX calls):** `qs_core.c` (state machine, 2-of-3 voting, stop-place rules R1–R9), `qs_route.c` (loads `.route` text file, segment queries; replaces the old `roadd` process), `qs_vehicle.c` (car + follower physics, shared by `vehicled` and `qs_sim`). Because it has no QNX calls, it can also be unit-tested on the host with plain `gcc`.
+**`libquakestop` (plain C, no QNX calls):** `qs_core.c` (state machine, 2-of-3 voting, stop-place rules R1–R11), `qs_route.c` (loads `.route` text file, segment queries; replaces the old `roadd` process), `qs_vehicle.c` (car + follower physics, shared by `vehicled` and `qs_sim`). Because it has no QNX calls, it can also be unit-tested on the host with plain `gcc`.
 
 **Shared memory `/qs_state`:** one struct with the current state, the plan, votes, the last command, a sequence counter and one heartbeat counter per process. Created by `superd` (`shm_open` + `mmap`), so it survives any single process crash. Writers use a sequence counter (seqlock) so readers never see a half-written state.
 
@@ -451,7 +453,7 @@ Label every scene **LIVE** or **REPLAY**. Use your own animations: no news foota
 | 0:15–0:35 | The gap: "No car on sale acts on its own." Waymo blackout: 1,500+ stalls. Koopman's quote. Four patents, no product |
 | 0:35–0:50 | QNX proof: `uname -a`, `pidin` showing the processes and priorities, `cat /dev/quakestop/status` |
 | 0:50–1:25 | REPLAY, Bay Bridge route, split screen. Stop-in-lane stops on the bridge; QuakeStop stops before the bridge |
-| 1:25–1:50 | On a long bridge with a fallen section ahead: QuakeStop crawls and stops; the old "drive on" rule falls into the gap |
+| 1:25–1:50 | On a bridge when the shaking starts: QuakeStop slows to 20 km/h, rolls off and stops after it (R8b). The final scene list is in `docs/VIDEO_SCRIPT.md` |
 | 1:50–2:05 | Fake "M7.7" from an unapproved source: rejected; car stays in WARN, then cancels |
 | 2:05–2:20 | `slay smrmd` during the stop: the car keeps slowing; the process restarts; tracelogger timing shown |
 | 2:20–2:45 | Evidence table: three policies × 500 runs |
@@ -502,7 +504,7 @@ Adjust as you like.
 | Day | Haithm | Nasser | Done when |
 |---|---|---|---|
 | **Thu 10** | Agree `quakestop.h`. Skeleton: `alertd` → `smrmd` → `vehicled` with a 100 Hz timer pulse, printing state changes. Test UDP from WSL2 into QNX; test SCHED_FIFO priorities as `qnxuser` | `qs_wire.py` + `inject_alerts.py` (send one warning). Test plan draft. Export the Bay Bridge route to a `.route` file | A hand-sent warning makes the car slow in QNX; UDP path works |
-| **Fri 11** | `libquakestop`: stop-place rules R1–R9; follower-safe braking; HOLD and RESUME; host unit tests | Dashboard v1 (route, car, stage, countdown) from `telemd`; scenario generator; start road-vibration recordings | Bay Bridge replay: car stops before the bridge |
+| **Fri 11** | `libquakestop`: stop-place rules R1–R11; follower-safe braking; HOLD and RESUME; host unit tests | Dashboard v1 (route, car, stage, countdown) from `telemd`; scenario generator; start road-vibration recordings | Bay Bridge replay: car stops before the bridge |
 | **Sat 12** | Voting, cancel, F1 checks; `superd` restart + shared-memory recovery; `/dev/quakestop`; tracelogger; `qs_sim` | AI trained and exported to C; joined to vote C; fault panel | **Feature freeze at midnight** |
 | **Sun 13** | Run `make evidence` (500 runs × 3 policies via `qs_sim` + live fault runs); README | Record all video takes; check every (check) fact | All numbers and footage ready |
 | **Mon 14** | Fresh-clone build test; Devpost text; **submit in the evening** | Edit the video under 3:00; upload it public on YouTube | **Submitted** |

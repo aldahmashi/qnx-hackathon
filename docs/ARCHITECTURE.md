@@ -54,7 +54,7 @@ Full design and reasoning: [QUAKESTOP_DESIGN.md](QUAKESTOP_DESIGN.md). This page
 
 | Path | What | Built by |
 |---|---|---|
-| `common/libquakestop/` | Plain C, **no QNX calls**: `qs_core.c` (state machine, voting, stop planner R1–R9), `qs_route.c`, `qs_vehicle.c` | Compiled into each app that sets `USE_LIBQS := 1`; also built with host `gcc` for unit tests |
+| `common/libquakestop/` | Plain C, **no QNX calls**: `qs_core.c` (state machine, voting, stop planner R1–R11), `qs_route.c`, `qs_vehicle.c` | Compiled into each app that sets `USE_LIBQS := 1`; also built with host `gcc` for unit tests |
 | `apps/<name>/` | One QNX program each | `make` (qcc) |
 | `tools/test_lib/` | Host unit tests for `libquakestop` | `make -C tools/test_lib` (gcc) |
 | `tools/*.py` | `qs_wire.py`, `inject_alerts.py`, `inject_shake.py`, `dashboard.py`, `trace_chain.py` | Python 3 on WSL2 |

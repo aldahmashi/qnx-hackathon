@@ -14,7 +14,7 @@ Examples (run on the WSL2 host):
 
 The QNX address is found from `ssh -G qnx` unless --host is given.
 The QNX VM clock drifts from the host clock (no time sync on the VM), so the
-injector measures the offset over ssh before sending (cached for 60 s in
+injector measures the offset over ssh before sending (cached for 3 s in
 tools/.qnx_offset). Use --offset-ms N to set it by hand, --no-sync to skip.
 """
 import argparse
@@ -52,10 +52,12 @@ def measure_offset_ms():
 
 
 def cached_offset_ms():
-    """Measured offset, re-measured if the cached value is older than 60 s."""
+    """Measured offset, re-measured if the cached value is older than 3 s.
+    (The WSL2 and QEMU clocks jump against each other by ~1.2 s several times a
+    minute, and alertd rejects warnings older than 2 s, so a long cache fails.)"""
     try:
         t, off = open(OFFSET_FILE).read().split()
-        if time.time() - float(t) < 60:
+        if 0 <= time.time() - float(t) < 3:
             return int(off)
     except (OSError, ValueError):
         pass

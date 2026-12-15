@@ -28,7 +28,7 @@ Out of scope: real brakes and steering, real sensors, the driving system itself,
 | Goal | Covers | Statement |
 |---|---|---|
 | SG1 | H1, H2, H10 | Never choose a stop place inside a no-stop zone if a reachable allowed place exists |
-| SG2 | H3 | On a bridge, drive off only with time and no shaking; otherwise crawl and stop |
+| SG2 | H3 | Never stop on a bridge deck; drive off it, and once it shakes do so at a speed that can stop before a gap (20 km/h) |
 | SG3 | H4 | Never brake harder than the follower can match (2.0 m/s², 3.5 m/s² only with > 2 s gap); never speed up |
 | SG4 | H5 | No full stop on a single unconfirmed source (2 of 3 votes, or very strong own shaking) |
 | SG5 | H6 | React to a valid warning within one control tick; react to strong shaking without any warning |
@@ -40,8 +40,8 @@ Out of scope: real brakes and steering, real sensors, the driving system itself,
 
 | Goal | Mechanism | Where | Verification | Result |
 |---|---|---|---|---|
-| SG1 | Stop-place planner, rules R2–R7, no-stop zones from the route map | `common/libquakestop/qs_core.c` `plan_stop()` | Unit tests S2, S5, S8; `qs_sim` 500 random scenarios × 3 policies per route on QNX | City route: bad-place stops 35.6% (stop-in-lane) → **5.4%**; from plain road 27.2% → **0.5%**; in a tunnel or under an overpass 37.5% → **0.0%** (`evidence/summary_city.txt`) |
-| SG2 | Rule R3: drive off if `t_clear + margin < T` and no shaking; else crawl; switch to crawl if shaking starts on the bridge | `qs_core.c` | Unit tests S3, S4 | Short bridge: drives off and stops clear; long bridge with 3 s: crawls and stops (`make test`) |
+| SG1 | Stop-place planner, rules R2–R7, no-stop zones from the route map | `common/libquakestop/qs_core.c` `plan_stop()` | Unit tests S2, S5, S8; `qs_sim` 500 random scenarios × 3 policies per route on QNX | City route: bad-place stops 35.6% (stop-in-lane) → **0.2%**; from plain road 27.2% → **0.2%**; in a tunnel or under an overpass 37.5% → **0.0%** (`evidence/summary_city.txt`) |
+| SG2 | Rules R8 + R8b: in a no-stop zone keep speed (never faster) and stop after it; on a shaking deck, or about to reach one, slow at ≤ 2 m/s² to 20 km/h and roll off (`on_shaking_bridge()`, `QS_BRIDGE_SHAKE_MPS`). Basis: USGS ("stop, but carefully"; "DO NOT stop on or under a bridge"), FHWA/Caltrans joint and seat failures, 1989 Bay Bridge gap death. 20 km/h is our engineering choice; Japan's NEXCO advises stopping on the shoulder, so sources differ | `qs_core.c` | Unit tests S3, S4, S4b, S4c; `qs_sim` R8 vs R8b on QNX; live run on QNX | Bay Bridge: 396/396 bridge runs drive off and stop clear; fastest on a shaking deck 10 s in: 90 km/h (R8) → **22 km/h** (R8b); never stopped on the deck (`evidence/r8b_bridge_compare.txt`, `evidence/live_bridge_r8b.txt`) |
 | SG3 | Allowed deceleration from the follower gap; target speed never above the current speed | `allowed_decel()`, `qs_core_tick()` | Unit test "never speeds up"; `qs_sim` rear-end and max-decel columns | **0.0% rear-end** in 3,000 simulated stops; max 3.50 m/s² (`evidence/summary_*.txt`) |
 | SG4 | F1 warning checks (approved sender, fresh, no replay, plausible); 2-of-3 voting; on-board AI gates the own-sensor vote; a peer car is never the official vote | `alertd.c`, `qs_core.c`, `aid.c` | `inject_alerts.py all`; unit tests S7, AI1–AI5, P1–P3; AI whole-event test | Fake, stale, replayed and garbage warnings all rejected; a single warning only slows the car, then cancels; road events with a stop vote: 79–99% → **0.0–1.2%** (`evidence/ai_report.txt`) |
 | SG5 | `smrmd` runs a control tick as soon as a warning arrives; blind-zone rule on strong own shaking | `smrmd.c`, `qs_core.c` | Kernel trace; unit test S6; AI test on real records | Network packet → driving command **55 µs** (`evidence/trace_chain.txt`); **36/36** real OpenEEW records confirmed (`evidence/ai_report.txt`) |
@@ -84,8 +84,8 @@ Honest note: the first results existed before this plan was written down (the ev
 | Test | How | Seed / size | Pass criterion | Status |
 |---|---|---|---|---|
 | Unit tests | `make test` (host, same `libquakestop`) | fixed scenarios S1–S8, AI1–AI5, P1–P3 | all pass | **pass** |
-| Policy campaign | `make evidence` → `qs_sim` on QNX | seed 20261210, 500 scenarios × 3 policies × 2 routes | QuakeStop bad-place rate below both baselines on every route; 0 rear-end | **pass** (city 5.4% vs 29.2/35.6%; Bay Bridge 79.2% vs 88.0/88.4%, the rest are long-bridge crawl stops by rule R3) |
-| Fleet study | `qs_sim -F` on QNX | seed 20261210, 500 blind-zone scenarios | peer warnings never cause a stop alone; speed at shaking lower than without | **pass** (65 → 40 km/h; `evidence/fleet_study.txt`) |
+| Policy campaign | `make evidence` → `qs_sim` on QNX | seed 20261210, 500 scenarios × 3 policies × 2 routes | QuakeStop bad-place rate below both baselines on every route; 0 rear-end | **pass** (city 0.2% vs 29.2/35.6%; Bay Bridge 0.0% vs 88.0/88.4%) |
+| Fleet study | `qs_sim -F` on QNX | seed 20261210, 500 blind-zone scenarios | peer warnings never cause a stop alone; speed at shaking lower than without | **pass** (65 → 49 km/h at 0.1 cars/km²; `evidence/fleet_study.txt`) |
 | Warning checks | `inject_alerts.py all` | 5 cases | every bad warning rejected and counted; valid accepted | **pass** |
 | AI | `tools/ai` report; real records | synthetic seeds 1–3; 36 real records | real quakes confirmed; road stop votes ≤ 2% per event kind | **pass** (36/36; ≤ 1.2%) |
 | Warning timing | `scripts/trace.sh`, `--hog` | one traced warning each | first driving command ≤ 25 ms after the packet | **pass** (55 µs; 119 µs under full CPU load) |

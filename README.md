@@ -15,7 +15,7 @@ QuakeStop is a safety layer that sits between the driving system and the car's s
 
 1. **Checks the warning** (approved sender, not stale, not a replay, plausible values) and turns on the hazard lights within one control tick.
 2. **Slows gently** at a rate the car behind can match, and never speeds up.
-3. **Picks where to stop**, using a map of the road. It never stops on or under a bridge or overpass, in a tunnel or its mouth, or near a junction. On a bridge it drives off only if there is time and no shaking yet; otherwise it crawls and stops. In a tunnel it continues to the exit and goes 100 m past the mouth.
+3. **Picks where to stop**, using a map of the road. It never stops on or under a bridge or overpass, in a tunnel or its mouth, or near a junction. Inside a no-stop zone it keeps its speed (never faster) and stops after the zone (rule R8): it drives off a bridge, through a tunnel to 100 m past the mouth, and out from under an overpass. Once a bridge is shaking it slows gently to 20 km/h and rolls off, so it could stop within about 8 m of a gap at a joint (rule R8b, based on USGS guidance and bridge failure data; the 20 km/h is our engineering choice).
 4. **Stops only when 2 of 3 sources agree** (official warning, roadside station or another QuakeStop car, the car's own motion sensor). A single unconfirmed warning gives a slow-down, then cancels itself.
    An **on-board AI** tells an earthquake from a pothole, speed bump or hard braking, so the car's own sensor votes only for real earthquakes. It was trained only on physics-based synthetic data, and it recognised **36 of 36 real earthquake records** it had never seen.
 5. **Holds** the car (parking brake, doors unlocked) until the shaking ends, then crawls on.
@@ -96,25 +96,34 @@ The decision logic (`common/libquakestop/`) is plain C with no QNX calls, so the
 
 | Car's position when the warning came | runs | stop-in-lane | pull-over | **QuakeStop** |
 |---|---|---|---|---|
-| on road, more than 150 m from a structure | 401 | 27.2% | 20.4% | **0.5%** |
-| on road, less than 150 m before a structure | 67 | 68.7% | 71.6% | **20.9%** |
-| on a bridge | 24 | 83.3% | 58.3% | **45.8%** |
+| on road, more than 150 m from a structure | 401 | 27.2% | 20.4% | **0.2%** |
+| on road, less than 150 m before a structure | 67 | 68.7% | 71.6% | **0.0%** |
+| on a bridge | 24 | 83.3% | 58.3% | **0.0%** |
 | in a tunnel or under an overpass | 8 | 37.5% | 25.0% | **0.0%** |
-| **all** | 500 | 35.6% | 29.2% | **5.4%** |
+| **all** | 500 | 35.6% | 29.2% | **0.2%** |
 
 **Bay Bridge corridor** (approximate lengths, about 70% bridge):
 
 | Car's position when the warning came | runs | stop-in-lane | pull-over | **QuakeStop** |
 |---|---|---|---|---|
 | on road, more than 150 m from a structure | 55 | 23.6% | 32.7% | **0.0%** |
-| on road, less than 150 m before a structure | 39 | 79.5% | 76.9% | **46.2%** |
-| on a bridge | 396 | 98.2% | 96.7% | **95.5%** |
+| on road, less than 150 m before a structure | 39 | 79.5% | 76.9% | **0.0%** |
+| on a bridge | 396 | 98.2% | 96.7% | **0.0%** |
 | in a tunnel or under an overpass | 10 | 90.0% | 90.0% | **0.0%** |
+| **all** | 500 | 88.4% | 88.0% | **0.0%** |
+
+**On a bridge deck while it shook** (Bay Bridge route, same runs; plain R8 = the same code built with `-DQS_BRIDGE_SHAKE_SLOW=0`, `evidence/r8b_bridge_compare.txt`):
+
+| | plain R8 (keep speed) | **R8b (20 km/h on a shaking deck)** |
+|---|---|---|
+| fastest speed on a shaking deck, 10 s after the shaking began | 90 km/h | **22 km/h** |
+| average distance driven above 20 km/h on a shaking deck | 340 m | **88 m** |
+| stopped on the deck | 0 | **0** |
 
 - **No rear-end collisions** in any of the 3,000 runs; braking never exceeded 3.5 m/s².
-- The remaining QuakeStop "bad places" are physically unavoidable with follower-safe braking: the car was already on a long bridge with no time to drive off (the rule then says crawl and stop), or too close and too fast to stop before the structure without risking the car behind.
-- Trade-off, stated honestly: QuakeStop often rolls on to a safer place, so it is at rest before the strong shaking in fewer runs than stop-in-lane (city: 14% against 36%). It is still slow by then: the design caps speed at 30 km/h in WARN and 10 km/h on a bridge with no time to drive off.
-- 1,500 runs (6.7 hours of simulated driving) take about 0.1 s on the QNX VM.
+- The one remaining city "bad place" (1 run of 500) is a stop near a junction.
+- Trade-offs, stated honestly: QuakeStop rolls on to a safer place, so it is at rest before the strong shaking in fewer runs than stop-in-lane (city: 11% against 36%). Inside a no-stop zone it keeps its speed until the zone ends, except on a shaking bridge (20 km/h). On a very long bridge that is slow: the 3.5 km East Span takes about 10 minutes at 20 km/h.
+- 1,500 runs (7.1 hours of simulated driving) take 0.3 s on the QNX VM (Bay Bridge: 42.6 hours in 1.3 s).
 
 Full outputs: [evidence/](evidence/) (`summary_*.txt`, `results_*.csv` per run, kernel trace).
 
@@ -174,7 +183,7 @@ Official networks need time to locate a quake, so cars near the epicentre get no
 | 30 km | 4.9 s | 5.8 s | 6.1 s |
 | 40 km | 7.8 s | 8.7 s | 9.0 s |
 
-Re-running 500 blind-zone scenarios (car 8–40 km from the epicentre, no official warning) through the same decision code: with the fleet, the car is slowed **from 65 km/h to 40 km/h on average when strong shaking reaches it** (62% less kinetic energy) and stops 2.4 s sooner after the shaking starts. Bad-place stops drop only a little (10.6% → 8.6%), because a peer warning alone never stops the car. Cars within about 8 km of the epicentre cannot be helped: the wave covers that distance while the first car's AI confirms.
+Re-running 500 blind-zone scenarios (car 8–40 km from the epicentre, no official warning) through the same decision code: with the fleet (0.1 cars/km²), the car is slowed **from 65 km/h to 49 km/h on average when strong shaking reaches it** (43% less kinetic energy) and stops 2.6 s sooner after the shaking starts. No run ends in a bad place, with or without the fleet. A peer warning alone never stops the car. Cars within about 8 km of the epicentre cannot be helped: the wave covers that distance while the first car's AI confirms.
 
 ## Build and run
 
