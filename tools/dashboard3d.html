@@ -502,10 +502,10 @@ function caption(){
     case 'CANCEL': return ['False alarm','Nothing confirmed the warning in time, so the car cancels and drives on.'];
   } return [m.state,''];
 }
-const RULES=[['warn','Hazard lights on, gentle braking (police rules)'],['gap','Move to the right lane only when it is clear behind'],['vote','Full stop only when 2 of 3 sources agree'],['bridge','Never stop on or under a bridge'],['tunnel','Never stop in a tunnel or at its mouth'],['zone','In a no-stop zone, keep speed; slow down after it'],['kerb','Stop at the kerb, away from junctions'],['hold','Hold until the shaking ends, doors unlocked']];
+const RULES=[['warn','Hazard lights on, gentle braking (police rules)'],['shake','On a shaking bridge: slow to 20 km/h, roll off, never stop on it'],['vote','Full stop only when 2 of 3 sources agree'],['bridge','Never stop on or under a bridge'],['tunnel','Never stop in a tunnel or at its mouth'],['zone','In a no-stop zone, keep speed; slow down after it'],['kerb','Stop at the kerb, away from junctions'],['hold','Hold until the shaking ends, doors unlocked']];
 $('rules').innerHTML=RULES.map(r=>`<div class="rule" id="r_${r[0]}"><i></i><span>${r[1]}</span></div>`).join('');
 function rulesOn(){ const on={}; if(!m||!route) return on; const c=context(), act=m.state!=='NORMAL'&&m.state!=='CANCEL';
-  on.warn=m.state==='WARN'||m.state==='STOPPING'; on.gap=act&&m.state!=='HOLD'&&m.state!=='LEAVE_READY'; on.vote=m.state==='STOPPING'||(act&&(m.votes||[]).some(Boolean));
+  on.warn=m.state==='WARN'||m.state==='STOPPING'; on.shake=act&&c.onBridge&&!!(m.votes||[])[2]; on.vote=m.state==='STOPPING'||(act&&(m.votes||[]).some(Boolean));
   on.bridge=act&&(c.onBridge||(c.ahead&&c.ahead.t!=='tunnel')||route.file==='bridge.route'); on.tunnel=act&&(c.inTunnel||(c.ahead&&c.ahead.t==='tunnel')||route.file==='tunnel.route');
   on.kerb=(m.state==='STOPPING'||m.state==='HOLD')&&/kerb|spot/i.test(m.plan||''); on.hold=m.state==='HOLD'||m.state==='LEAVE_READY'; on.zone=act&&c.inZone&&m.v>1; return on; }
 // the car screen: the same messages as the team's passenger screen (tools/passenger.html)
