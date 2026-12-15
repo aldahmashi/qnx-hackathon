@@ -1,0 +1,95 @@
+Dashboard /v2 scenario buttons, run against QNX 8.0 through tools/dashboard.py POST /scenario, 2026-12-15 06:36 UTC
+Each: scripts/qs-restart.sh <route> <pos> <kmh>, then inject_alerts.py valid --eta N + inject_shake.py --s-at N --peak 0.35.
+One line per state change (and every 5 s) from /dev/quakestop/status; votes = official,roadside,own sensor.
+
+### 1 City street, 100 km/h: POST -> ok
+  t=  0.2s RESUME     pos   972.7 m   16.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  1.4s            pos         m        km/h votes  plan  | target 
+  t=  2.6s NORMAL     pos   355.3 m  100.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  5.1s NORMAL     pos   422.8 m  100.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  6.3s WARN       pos   456.1 m   93.6 km/h votes 1,0,0 plan - | target in lane / none
+  t= 16.1s STOPPING   pos   651.3 m   52.8 km/h votes 0,0,1 plan kerb spot (R7) | target 750.0 m
+  t= 20.9s STOPPING   pos   723.5 m   30.0 km/h votes 0,0,1 plan kerb spot (R7) | target 750.0 m
+  t= 25.9s STOPPING   pos   748.2 m    4.5 km/h votes 0,0,1 plan kerb spot (R7) | target 750.0 m
+  t= 30.7s HOLD       pos   750.7 m    0.0 km/h votes 0,0,1 plan kerb spot (R7) | target 750.0 m
+  -> HOLD at 750.7 m
+
+### 2 Tunnel ahead: POST -> ok
+  t=  0.2s LEAVE_READY pos   750.7 m    0.0 km/h votes 0,0,0 plan - | target 750.0 m
+  t=  1.4s            pos         m        km/h votes  plan  | target 
+  t=  2.6s NORMAL     pos   679.1 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  3.9s WARN       pos   762.0 m   73.3 km/h votes 1,0,0 plan - | target in lane / none
+  t=  5.2s WARN       pos   785.9 m   64.3 km/h votes 1,0,0 plan - | target in lane / none
+  t= 10.0s WARN       pos   848.9 m   29.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 14.9s STOPPING   pos   865.7 m    1.1 km/h votes 0,0,1 plan stop before structure (R2) | target in lane / none
+  t= 17.4s HOLD       pos   865.9 m    0.0 km/h votes 0,0,1 plan stop before structure (R2) | target in lane / none
+  -> HOLD at 865.9 m
+
+### 3 Inside the tunnel: POST -> ok
+  t=  0.2s RESUME     pos   872.2 m   15.5 km/h votes 0,0,0 plan - | target in lane / none
+  t=  1.5s            pos         m        km/h votes  plan  | target 
+  t=  2.9s NORMAL     pos   995.8 m   60.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  5.3s NORMAL     pos  1031.3 m   60.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  8.9s WARN       pos  1092.8 m   60.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 10.3s WARN       pos  1115.8 m   60.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 15.9s WARN       pos  1205.2 m   60.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 17.3s STOPPING   pos  1229.2 m   60.0 km/h votes 0,0,1 plan tunnel: continue to exit +100 m (R4) | target 1500.0 m
+  t= 19.5s STOPPING   pos  1289.4 m   59.5 km/h votes 0,0,1 plan - | target 1500.0 m
+  t= 25.9s STOPPING   pos  1396.2 m   59.5 km/h votes 0,0,1 plan - | target 1500.0 m
+  t= 44.2s HOLD       pos  1500.7 m    0.0 km/h votes 0,0,0 plan - | target 1500.0 m
+  -> HOLD at 1500.7 m
+
+### 4 Bridge ahead: POST -> ok
+  t=  0.9s HOLD       pos  1500.7 m    0.0 km/h votes 0,0,0 plan - | target 1500.0 m
+  t=  0.2s            pos         m        km/h votes  plan  | target 
+  t=  1.7s NORMAL     pos   777.6 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  6.6s WARN       pos   884.1 m   68.8 km/h votes 1,0,0 plan - | target in lane / none
+  t= 10.5s WARN       pos   940.6 m   37.8 km/h votes 1,0,0 plan - | target in lane / none
+  t= 15.9s WARN       pos   965.6 m    1.7 km/h votes 0,0,0 plan - | target in lane / none
+  t= 17.7s STOPPING   pos   966.0 m    0.3 km/h votes 0,0,1 plan stop before structure (R2) | target in lane / none
+  t= 19.2s HOLD       pos   966.0 m    0.0 km/h votes 0,0,1 plan stop before structure (R2) | target in lane / none
+  -> HOLD at 966.0 m
+
+### 5 On the bridge: POST -> ok
+  t=  0.3s RESUME     pos   974.0 m   16.9 km/h votes 0,0,0 plan - | target in lane / none
+  t=  1.6s            pos         m        km/h votes  plan  | target 
+  t=  3.0s NORMAL     pos  1167.8 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  7.6s WARN       pos  1269.6 m   80.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 10.6s WARN       pos  1336.0 m   80.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 16.0s WARN       pos  1444.2 m   80.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 20.1s WARN       pos  1592.0 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t= 22.9s STOPPING   pos  1653.0 m   72.2 km/h votes 0,0,1 plan kerb spot (R7) | target 1800.0 m
+  t= 25.0s STOPPING   pos  1687.2 m   58.7 km/h votes 0,0,1 plan kerb spot (R7) | target 1800.0 m
+  t= 40.9s STOPPING   pos  1800.3 m    1.5 km/h votes 0,0,1 plan kerb spot (R7) | target 1800.0 m
+  t= 43.8s HOLD       pos  1800.7 m    0.0 km/h votes 0,0,1 plan kerb spot (R7) | target 1800.0 m
+  t= 45.2s HOLD       pos  1800.7 m    0.0 km/h votes 0,0,1 plan kerb spot (R7) | target 1800.0 m
+  -> HOLD at 1800.7 m
+
+### 6 Bridge shakes: POST -> ok
+  t=  0.3s LEAVE_READY pos  1800.7 m    0.0 km/h votes 0,0,0 plan - | target 1800.0 m
+  t=  1.6s            pos         m        km/h votes  plan  | target 
+  t=  2.9s NORMAL     pos  1266.5 m   70.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  5.5s NORMAL     pos  1318.3 m   70.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  6.9s WARN       pos  1345.9 m   70.0 km/h votes 1,0,0 plan - | target in lane / none
+  t= 12.9s STOPPING   pos  1453.8 m   63.8 km/h votes 1,0,1 plan drive off bridge (R3) | target 1750.0 m
+  t= 15.3s STOPPING   pos  1491.3 m   46.1 km/h votes 1,0,1 plan drive off bridge (R3) | target 1750.0 m
+  t= 20.2s STOPPING   pos  1532.4 m   20.7 km/h votes 0,0,1 plan drive off bridge (R3) | target 1750.0 m
+  t= 25.2s STOPPING   pos  1573.7 m   20.0 km/h votes 0,0,1 plan drive off bridge (R3) | target 1750.0 m
+  t= 30.2s STOPPING   pos  1602.0 m   20.0 km/h votes 0,0,1 plan drive off bridge (R3) | target 1750.0 m
+  t= 35.7s STOPPING   pos  1629.5 m   20.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  t= 40.8s STOPPING   pos  1657.6 m   20.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  t= 45.2s STOPPING   pos  1682.0 m   20.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  t= 51.0s STOPPING   pos  1714.3 m   20.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  t= 60.7s HOLD       pos  1750.7 m    0.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  -> HOLD at 1750.7 m
+
+### 7 No warning: POST -> ok
+  t=  0.4s HOLD       pos  1750.7 m    0.0 km/h votes 0,0,0 plan drive off bridge (R3) | target 1750.0 m
+  t=  1.9s            pos         m        km/h votes  plan  | target 
+  t=  3.4s NORMAL     pos   350.9 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t=  5.1s NORMAL     pos   387.6 m   80.0 km/h votes 0,0,0 plan - | target in lane / none
+  t= 13.0s STOPPING   pos   536.8 m   76.9 km/h votes 0,0,1 plan kerb spot (R7) | target 650.0 m
+  t= 16.0s STOPPING   pos   576.3 m   75.0 km/h votes 0,0,1 plan kerb spot (R7) | target 650.0 m
+  t= 20.4s STOPPING   pos   671.3 m    9.1 km/h votes 0,0,1 plan kerb spot (R7) | target 650.0 m
+  t= 26.2s HOLD       pos   673.8 m    0.0 km/h votes 0,0,1 plan kerb spot (R7) | target 650.0 m
+  -> HOLD at 673.8 m
