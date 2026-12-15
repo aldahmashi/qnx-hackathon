@@ -68,14 +68,20 @@ Out of scope: real brakes and steering, real sensors, the driving system itself,
 
 | Fault | Runs | Safe stop | Only the faulty process restarted | Restart (median / max) | Freeze detected |
 |---|---|---|---|---|---|
-| none | 50 | 50 | (no restarts) | – | – |
-| `kill smrmd` | 50 | 49 + 1 interrupted* | 50/50 | 0.90 / 2.59 ms | – |
-| `stop vehicled` (freeze) | 50 | 50 | 50/50 | 1.16 / 3.23 ms | median 54 ms (max 371 ms, during a VM pause) |
-| `kill aid` | 50 | 50 | 49/50 (one VM-pause vehicled restart) | 0.81 / 16.85 ms | – |
-| `kill vehicled` | 10 | 10 | 10/10 | 0.89 / 3.91 ms | – |
-| `kill alertd` | 10 | 10 | 10/10 | 0.93 / 6.94 ms | – |
+Re-run on 15 Dec with rules R8/R8b:
 
-\* The laptop entered Windows Modern Standby during that run and froze the VM; the car was at its normal stop point when the run timed out. The same case, repeated 3 times, held safely 3/3. An earlier campaign before two fixes found that a frozen `vehicled` also got `smrmd` restarted; see the notes in `evidence/fault_campaign.txt`.
+| Fault | Runs | Safe stop | Only the faulty process restarted | Restart (median / max) | Freeze detected |
+|---|---|---|---|---|---|
+| none | 50 | 50 | (no restarts) | – | – |
+| `kill smrmd` | 50 | 50 | 47/50 (3 also restarted vehicled) | 1.69 / 41.82 ms | – |
+| `stop vehicled` (freeze) | 50 | 50 | 49/50 (1 also restarted smrmd) | 1.68 / 63.41 ms | median 55 ms |
+| `kill aid` | 50 | 50 | 47/50 (3 also restarted vehicled or smrmd) | 1.77 / 86.77 ms | – |
+| `kill vehicled` | 10 | 10 | 10/10 | 1.45 / 2.23 ms | – |
+| `kill alertd` | 10 | 10 | 10/10 | 1.82 / 3.65 ms | – |
+
+The laptop was busy during this run (builds and simulations in parallel): superd saw the whole VM paused in 24 runs (longest 1.75 s). 6 of the 7 runs with an extra restart had such a pause, and the restart times are about twice the 11 Dec ones (0.8–1.2 ms median). Every run still stopped safely. The run also showed a logging bug, now fixed: after blaming a stalled server, superd could print its heartbeat age as a wrapped number (2^64−2 ms); the action taken was correct.
+
+11 Dec run, for comparison: 219/220 safe; the other was interrupted when the laptop entered Windows Modern Standby, and the same case held safely 3/3 when repeated. An earlier campaign before two fixes found that a frozen `vehicled` also got `smrmd` restarted; see the notes in `evidence/fault_campaign.txt`.
 
 ## 6. Test plan (T5)
 
@@ -89,7 +95,7 @@ Honest note: the first results existed before this plan was written down (the ev
 | Warning checks | `inject_alerts.py all` | 5 cases | every bad warning rejected and counted; valid accepted | **pass** |
 | AI | `tools/ai` report; real records | synthetic seeds 1–3; 36 real records | real quakes confirmed; road stop votes ≤ 2% per event kind | **pass** (36/36; ≤ 1.2%) |
 | Warning timing | `scripts/trace.sh`, `--hog` | one traced warning each | first driving command ≤ 25 ms after the packet | **pass** (55 µs; 119 µs under full CPU load) |
-| Fault campaign | `tools/fault_campaign.py -n 50` | seed 20261211; 50 runs per fault, faults at random moments | every run held, before the no-stop zone | **pass** (219/220; the other run was interrupted by host standby and passed 3/3 when repeated) |
+| Fault campaign | `tools/fault_campaign.py -n 50` | seed 20261211; 50 runs per fault, faults at random moments | every run held, before the no-stop zone | **pass** (15 Dec: 220/220; 11 Dec: 219/220, the other interrupted by host standby, 3/3 when repeated) |
 | Overload | `echo "hog 25 2" > /dev/quakestop/ctl` during a quake | live | same stop as without load; `superd` keeps running | **pass** |
 
 ## 7. Assumptions and limits

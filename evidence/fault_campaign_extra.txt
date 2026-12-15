@@ -4,17 +4,17 @@ at a random moment 0.3-10 s after the warning. Safe = held, before the bridge no
 
 fault             runs   held   safe    stop m (min-max)   restart ms (median/max)  freeze found ms
 ---------------------------------------------------------------------------------------------------
-kill_vehicled       10     10     10         850.7-850.7               0.89 / 3.91                -
-kill_alertd         10     10     10         850.7-850.7               0.93 / 6.94                -
+kill_vehicled       10     10     10         850.7-863.3               1.45 / 2.23                -
+kill_alertd         10     10     10         850.8-863.2               1.82 / 3.65                -
 
 Fault moment: state of the car when the fault was injected (per fault):
-  kill_vehicled     WARN 10
-  kill_alertd       STOPPING 2, WARN 8
+  kill_vehicled     STOPPING 2, WARN 8
+  kill_alertd       WARN 10
 
 Processes restarted (all runs of a fault together):
   kill_vehicled     vehicled 10
   kill_alertd       alertd 10
-Runs where superd saw the whole VM paused (host load, not a QuakeStop fault): 1 (longest 42 ms)
+Runs where superd saw the whole VM paused (host load, not a QuakeStop fault): 2 (longest 1754 ms)
 Runs with a rejected warning: 0
 
 Runs not safe: 0

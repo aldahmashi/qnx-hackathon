@@ -92,7 +92,8 @@ def one_run(fault, rng):
     paused = [int(x) for x in re.findall(r'whole system paused for (\d+) ms', log)]
     rejects = re.findall(r'REJECT from \S+: ([a-z /]+) \(', log)
     spawn = [int(x) for x in re.findall(r'RESTART \S+ \([^)]*\), restart #\d+, spawn took (\d+) us', log)]
-    frozen = [int(x) for x in re.findall(r'FROZEN \(no heartbeat for (\d+) ms\)', log)]
+    frozen = [int(x) for x in re.findall(r'FROZEN \(no heartbeat for (\d+) ms\)', log)
+              if int(x) < 600000]   # superd before 15 Dec could log a wrapped value (2^64-2)
     timing = [int(x) for x in re.findall(r'first safety command sent: (\d+) us', log)]
     return {
         'fault': fault, 't_fault_s': round(t_fault, 2) if t_fault is not None else '',

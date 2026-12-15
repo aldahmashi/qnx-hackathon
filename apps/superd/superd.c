@@ -253,7 +253,7 @@ int main(int argc, char **argv)
                 }
                 hb = shm->heartbeat_ms[k->proc];
                 qs_log("superd: %s FROZEN (no heartbeat for %llu ms) -> kill and restart\n",
-                       k->name, (unsigned long long)(now - hb));
+                       k->name, (unsigned long long)(hb && now > hb ? now - hb : 0));   /* hb may have just moved */
                 /* Never wait here for it to die: a starved low-priority process
                    (e.g. aid under a CPU hog) can take seconds to finish exiting,
                    and superd must keep watching everyone else meanwhile. The
