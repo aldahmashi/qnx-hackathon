@@ -147,24 +147,14 @@ def build_actions(route_file, start_pos):
 
 running = set()
 MAPS = os.path.join(ROOT, 'assets', 'maps')
-PREVIEW = {'on': False}
-
-
 def route_files():
     return sorted(f for f in os.listdir(MAPS) if f.endswith('.route'))
 
 
 def run_scenario(route_file, pos, kmh, eta):
-    """Start one scenario. With --preview the host preview (tools/hostpreview, not QNX)
-    runs it; otherwise QuakeStop is restarted on the QNX target and the warning and
+    """Start one scenario: QuakeStop is restarted on the QNX target and the warning and
     shaking are injected with the normal tools. Every value was checked by the caller."""
     title = f'Scenario: {route_file} from {pos} m at {kmh} km/h, ' + (f'warning {eta} s before the shaking' if eta else 'no warning')
-    if PREVIEW['on']:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.sendto(f'RUN {route_file} {pos} {kmh} {eta}'.encode(), ('127.0.0.1', 47050))
-        log('cmd', '▶ ' + title + ' (host preview)')
-        running.discard('scenario')
-        return
     py = sys.executable
     al = [py, os.path.join(HERE, 'inject_alerts.py')]
     sh = [py, os.path.join(HERE, 'inject_shake.py')]
@@ -339,10 +329,7 @@ def main():
     ap.add_argument('--start-pos', default=None, help='car start(s) for the Restart buttons, e.g. 700,150 (m)')
     ap.add_argument('--no-actions', action='store_true', help='no demo buttons')
     ap.add_argument('--no-console', action='store_true', help='do not follow the QNX log over ssh')
-    ap.add_argument('--preview', action='store_true',
-                    help='scenarios go to the host preview (tools/hostpreview, not QNX) instead of the QNX target')
     a = ap.parse_args()
-    PREVIEW['on'] = a.preview
 
     route = load_route(a.route)
     if a.start_pos:

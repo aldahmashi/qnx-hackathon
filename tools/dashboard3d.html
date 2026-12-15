@@ -452,7 +452,7 @@ const es=new EventSource('events');
 es.onmessage=ev=>{ const d=JSON.parse(ev.data); linkAge=d.link_age;
   (d.log||[]).forEach(l=>addLog(l[0]*1000,l[1],l[2]));
   if(!d.m) return;
-  if(d.m.route&&d.m.route!==SCEN[cur].route) return;   // preview: skip the last scenario's data while the new one starts
+  if(d.m.route&&d.m.route!==SCEN[cur].route) return;   // skip the last scenario's data while the new one starts
   if(m&&d.m.state!==m.state) addLog(Date.now(),'smrmd',`${m.state} → ${d.m.state}`+(REASON[d.m.reason]?` · ${REASON[d.m.reason]}`:''));
   m=d.m; if(!t0) t0=m.t; lastRx=performance.now(); shake.push([m.t,m.ipk||0]); while(shake.length&&shake[0][0]<m.t-30000) shake.shift();
   if((m.ipk||0)>0.1&&lastIpk<=0.1&&shakeT<=0) shakeT=1.3; lastIpk=m.ipk||0; };
@@ -460,12 +460,12 @@ es.onmessage=ev=>{ const d=JSON.parse(ev.data); linkAge=d.link_age;
 const LOG=[]; function addLog(ms,src,text){ if(!DETAIL) return; const t=new Date(ms); LOG.push(`<em>${t.toTimeString().slice(0,8)}</em> ${String(src).replace(/[<&]/g,'')}: ${String(text).replace(/[<&]/g,c=>c==='<'?'&lt;':'&amp;')}`); while(LOG.length>40) LOG.shift(); const el=$('log'); el.innerHTML=LOG.map(x=>`<div>${x}</div>`).join(''); el.scrollTop=el.scrollHeight; }
 const PROCS=[['superd','Supervisor: restarts crashed or frozen parts',62],['vehicled','Car control loop, 100 Hz',60],['smrmd','Decision core and stop planner',55],['alertd','City warnings, checks the signature',50],['sensord',"The car's own shaking sensor",45],['telemd','Telemetry and /dev/quakestop',20],['aid','AI check, lowest priority',10]];
 $('procs').innerHTML=PROCS.map(p=>`<tr title="${p[1]}"><td><i id="pd_${p[0]}"></i>${p[0]}</td><td class="n">${p[2]}</td><td class="n" id="ph_${p[0]}">—</td><td class="n" id="pr_${p[0]}">—</td></tr>`).join('');
-function qnxPanels(){ if(!DETAIL||!m) return; const hb=m.hb||{}, pv=!!m.preview, none=!Object.keys(hb).length;
-  PROCS.forEach(([n])=>{ const h=hb[n]; $('ph_'+n).textContent=h?h[0]+' ms':(none&&pv?'QNX only':'—'); $('pr_'+n).textContent=h?h[1]:'—'; $('pd_'+n).className=h?(h[0]<300?'ok':'bad'):''; });
-  $('procnote').textContent=none&&pv?'Heartbeats and restarts come from the QNX target. This preview runs the same decision code on the laptop, so they are empty here.':'Each part is a separate QNX process. They talk by message passing; superd restarts any part that crashes or freezes.';
+function qnxPanels(){ if(!DETAIL||!m) return; const hb=m.hb||{}, none=!Object.keys(hb).length;
+  PROCS.forEach(([n])=>{ const h=hb[n]; $('ph_'+n).textContent=h?h[0]+' ms':'—'; $('pr_'+n).textContent=h?h[1]:'—'; $('pd_'+n).className=h?(h[0]<300?'ok':'bad'):''; });
+  $('procnote').textContent='Each part is a separate QNX process. They talk by message passing; superd restarts any part that crashes or freezes.';
   $('q_fb').textContent=m.first_brake_ms>=0?m.first_brake_ms+' ms':'—'; $('q_since').textContent=(m.since||0).toFixed(1)+' s'; $('q_plan').textContent=(m.plan&&m.plan!=='-')?m.plan.replace(/ \(R\d\)/,''):'—';
   $('q_acc').textContent=m.acc??'—'; $('q_rej').textContent=m.rej??'—'; $('q_deg').textContent=m.deg?'on':'off';
-  const ai=m.ai||{}, z=v=>pv&&!v?'—':v; $('a_p').textContent=ai.p!=null?ai.p.toFixed(2):'—'; $('a_s').textContent=ai.s!=null?ai.s.toFixed(2):'—'; $('a_q').textContent=ai.q?'earthquake':'road';
+  const ai=m.ai||{}, z=v=>v; $('a_p').textContent=ai.p!=null?ai.p.toFixed(2):'—'; $('a_s').textContent=ai.s!=null?ai.s.toFixed(2):'—'; $('a_q').textContent=ai.q?'earthquake':'road';
   $('a_ipk').textContent=(m.ipk||0).toFixed(2)+' g'; $('a_n').textContent=z(ai.n)??'—'; $('a_us').textContent=ai.us?ai.us+' µs':'—'; $('a_max').textContent=ai.max?ai.max+' µs':'—'; $('a_blk').textContent=ai.blk??'—'; }
 
 /* ===== views; drag to look around works in every view ===== */
@@ -522,7 +522,7 @@ let voiceOn=false, lastSaid=''; const canSpeak='speechSynthesis' in window;
 function speak(t){ if(!voiceOn||!canSpeak||!t) return; speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.rate=.95; u.lang='en-US'; speechSynthesis.speak(u); }
 $('voice').onclick=()=>{ voiceOn=!voiceOn; $('voice').textContent=voiceOn?'Voice on':'Turn on voice'; if(voiceOn) speak(lastSaid||'Voice is on.'); };
 function panels(now){
-  const live=m&&linkAge!==null&&linkAge<1.5; $('dot').className=live?'ok':(m?'bad':''); $('linkt').textContent=!m?'waiting for the car':!live?'telemetry lost':m.preview?'host preview, not QNX':'live from QNX';
+  const live=m&&linkAge!==null&&linkAge<1.5; $('dot').className=live?'ok':(m?'bad':''); $('linkt').textContent=!m?'waiting for the car':!live?'telemetry lost':'live from QNX';
   const c=caption(); $('ct').textContent=c[0]; $('cx').textContent=c[1];
   const sm=screenMsg(); $('scr').dataset.tone=sm.tone; $('s_badge').textContent=sm.badge; $('s_title').textContent=sm.title; $('s_say').textContent=sm.say; $('s_doing').textContent=sm.doing;
   qnxPanels();

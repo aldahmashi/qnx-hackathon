@@ -233,11 +233,13 @@ common/          quakestop.h (wire + message formats, shared memory), qs_qnx.h (
 common/libquakestop/  decision core, stop-place planner, route, vehicle model, AI features,
                  network, weights, synthetic event generator (plain C)
 tools/ai/        AI training + evaluation (train.c), synth_event, OpenEEW downloader
-assets/maps/     routes: baybridge.route (approximate), city.route (synthetic)
-tools/           injectors, dashboard, trace analyser, host unit tests (test_lib/)
+assets/maps/     routes: baybridge.route (approximate), city.route (synthetic),
+                 bridge/street/tunnel.route (3D view scenarios)
+tools/           injectors, dashboards (main, 3D, passenger), trace analyser, fault campaign,
+                 host unit tests (test_lib/)
 scripts/         env, start/stop QNX, deploy, run, evidence, trace
 evidence/        campaign results and kernel trace
-docs/            design, architecture, plan, setup notes
+docs/            design, architecture, safety case, setup notes, third-party licences
 ```
 
 ## Limits

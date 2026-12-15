@@ -14,9 +14,7 @@ __pycache__/
 venv/
 
 # Editors / OS
-.vscode/*
-!.vscode/tasks.json
-!.vscode/extensions.json
+.vscode/
 *.swp
 .DS_Store
 Thumbs.db
