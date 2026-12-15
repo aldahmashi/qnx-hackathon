@@ -3,16 +3,23 @@ QuakeStop evidence campaign: 500 scenarios x 3 policies, route 'Synthetic city r
 policy          stopped  bad place   bridge overpass   tunnel junction  rear-end   before S   max dec
 stop-in-lane     100.0%      35.6%     6.4%     3.4%     0.4%    25.4%      0.0%      36.4%    3.50
 pull-over        100.0%      29.2%     5.4%     3.8%     1.0%    19.0%      0.0%      15.8%    2.86
-QuakeStop        100.0%       5.4%     4.6%     0.0%     0.0%     0.8%      0.0%      14.2%    3.50
+QuakeStop        100.0%       0.2%     0.0%     0.0%     0.0%     0.2%      0.0%      11.2%    3.50
 (bad place = stopped on/under a bridge or overpass, in a tunnel or its mouth, or near a junction;
  before S = at rest before strong shaking arrived; max dec in m/s^2)
 
 Stopped in a bad place, by where the car was when the warning came:
 car was                              runs   stop-in-lane    pull-over    QuakeStop
-on road, >150 m from a structure      401          27.2%        20.4%         0.5%
-on road, <150 m before a structure     67          68.7%        71.6%        20.9%
-on a bridge                            24          83.3%        58.3%        45.8%
+on road, >150 m from a structure      401          27.2%        20.4%         0.2%
+on road, <150 m before a structure     67          68.7%        71.6%         0.0%
+on a bridge                            24          83.3%        58.3%         0.0%
 in a tunnel / under an overpass         8          37.5%        25.0%         0.0%
-On a bridge, QuakeStop drove off and stopped clear in 13 of 24 runs (R3); the rest
-had too little time or felt shaking, so it crawled and stopped in lane as the rule says.
-simulated 1500 runs in 0.09 s (17268 runs/s, 690737x faster than real time)
+On a bridge, QuakeStop drove off and stopped clear in 24 of 24 runs.
+
+On a bridge deck while it shook (R8b, rule on):
+policy           runs >20 km/h 10 s in     avg m >20 km/h  fastest 10 s in
+stop-in-lane       21             0.0%                14             0 km/h
+pull-over          25             8.0%                34            30 km/h
+QuakeStop          22             4.5%                57            21 km/h
+(a car on a shaking deck must be able to stop before a gap at a joint: ~8 m at 20 km/h,
+ ~69 m at 60 km/h with 2 m/s^2 braking; QuakeStop must also never stop on the deck)
+simulated 1500 runs (7.1 hours of driving) in 0.34 s: 4454 runs/s, 76006x faster than real time

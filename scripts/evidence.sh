@@ -21,8 +21,8 @@ done
 echo "== fleet study (W2): peer warnings from other QuakeStop cars, on QNX"
 {
     ssh "$QNX_TARGET_HOST" "cd '$D/bin' && ./qs_sim -F -r ../assets/maps/city.route -n $RUNS -S $SEED"
-    echo; echo "Same blind-zone study on the Bay Bridge route (mostly bridge: a car on a long bridge"
-    echo "crawls and stops in lane by rule R3, so most stops there count as a bad place):"
+    echo; echo "Same blind-zone study on the Bay Bridge route (mostly bridge: a car on a bridge"
+    echo "drives off it, at 20 km/h once it shakes (R8/R8b), and stops after it):"
     ssh "$QNX_TARGET_HOST" "cd '$D/bin' && ./qs_sim -F -r ../assets/maps/baybridge.route -n $RUNS -S $SEED" | sed -n '/^2)/,$p'
 } | tee "$OUT/fleet_study.txt"
 ssh "$QNX_TARGET_HOST" "uname -a" > "$OUT/platform.txt"
