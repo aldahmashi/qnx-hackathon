@@ -453,7 +453,7 @@ Label every scene **LIVE** or **REPLAY**. Use your own animations: no news foota
 | 0:15–0:35 | The gap: "No car on sale acts on its own." Waymo blackout: 1,500+ stalls. Koopman's quote. Four patents, no product |
 | 0:35–0:50 | QNX proof: `uname -a`, `pidin` showing the processes and priorities, `cat /dev/quakestop/status` |
 | 0:50–1:25 | REPLAY, Bay Bridge route, split screen. Stop-in-lane stops on the bridge; QuakeStop stops before the bridge |
-| 1:25–1:50 | On a bridge when the shaking starts: QuakeStop slows to 20 km/h, rolls off and stops after it (R8b). The final scene list is in `docs/VIDEO_SCRIPT.md` |
+| 1:25–1:50 | On a bridge when the shaking starts: QuakeStop slows to 20 km/h, rolls off and stops after it (R8b). |
 | 1:50–2:05 | Fake "M7.7" from an unapproved source: rejected; car stays in WARN, then cancels |
 | 2:05–2:20 | `slay smrmd` during the stop: the car keeps slowing; the process restarts; tracelogger timing shown |
 | 2:20–2:45 | Evidence table: three policies × 500 runs |

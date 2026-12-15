@@ -30,3 +30,6 @@ evidence/trace_warning.txt
 evidence/trace_pids_all*.txt
 tools/ai/data/
 evidence/trace_warning_hog.txt
+
+# Team-only notes (video script, submission text, research): kept local, never published
+private/
