@@ -43,6 +43,13 @@ struct qs_route {
 #ifndef QS_KEEP_SPEED_IN_ZONES
 #define QS_KEEP_SPEED_IN_ZONES 1
 #endif
+/* R8b (15 Dec): exception to R8 on a bridge deck once strong shaking is felt:
+ * slow gently to this speed and roll off (stopping distance ~8 m at 2 m/s^2),
+ * never stop on the deck. Our engineering choice; no authority gives a number. */
+#define QS_BRIDGE_SHAKE_MPS (20.0f / 3.6f)
+#ifndef QS_BRIDGE_SHAKE_SLOW          /* build with -DQS_BRIDGE_SHAKE_SLOW=0 for plain R8 */
+#define QS_BRIDGE_SHAKE_SLOW 1
+#endif
 
 int  qs_route_load(struct qs_route *r, const char *path);      /* 0 = ok */
 void qs_route_straight(struct qs_route *r, double length_m);   /* plain road */

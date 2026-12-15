@@ -27,7 +27,7 @@
 #include "qs_lib.h"
 
 #define DT_MS        QS_TICK_MS
-#define MAX_SIM_MS   300000      /* give up after 5 minutes of simulated time */
+#define MAX_SIM_MS   900000      /* give up after 15 minutes (a 3.5 km deck at 20 km/h takes ~10) */
 #define SHAKE_LEN_MS 20000       /* strong shaking lasts 20 s                 */
 
 /* xorshift64*: same numbers on every platform for a given seed */
@@ -62,6 +62,9 @@ struct result {
     uint64_t sim_ms;         /* simulated time of this run */
     float    kmh_at_s;       /* speed when strong shaking started            */
     float    stop_after_s;   /* seconds from strong shaking to standstill    */
+    int      deck_shake;     /* was on a bridge deck while it shook          */
+    float    deck_fast_m;    /* metres driven on a shaking deck above 20 km/h */
+    float    deck_max_kmh;   /* fastest on a shaking deck, 10 s after shaking began */
 };
 
 static struct scenario draw(const struct qs_route *r)
@@ -125,7 +128,17 @@ static struct result run_one(const struct qs_route *route, uint32_t policy, cons
                    t / 1000.0, qs_state_name(core.dec.state), v.car.pos_m, v.car.speed_mps * 3.6f,
                    core.dec.stop_target_m, cmd.target_speed_mps * 3.6f, cmd.max_decel_mps2,
                    qs_plan_name(core.plan));
+        double pos_before = v.car.pos_m;
         qs_vehicle_step(&v, &cmd, DT_MS / 1000.0f);
+        if (now >= s_arrival && now < s_arrival + SHAKE_LEN_MS) {      /* bridge deck while shaking */
+            const struct qs_segment *g = qs_route_segment_at(route, v.car.pos_m);
+            if (g && g->type == QS_SEG_BRIDGE) {
+                res.deck_shake = 1;
+                float kmh = v.car.speed_mps * 3.6f;
+                if (kmh > 20.5f) res.deck_fast_m += (float)(v.car.pos_m - pos_before);
+                if (now >= s_arrival + 10000 && kmh > res.deck_max_kmh) res.deck_max_kmh = kmh;
+            }
+        }
         float dec = (prev_speed - v.car.speed_mps) / (DT_MS / 1000.0f);
         if (prev_speed > 0.5f && dec > res.max_decel) res.max_decel = dec;   /* skip the stop snap */
         prev_speed = v.car.speed_mps;
@@ -149,6 +162,9 @@ static struct result run_one(const struct qs_route *route, uint32_t policy, cons
 
 struct totals {
     int runs, stopped, bad_place, on_bridge, overpass, tunnel, junction;
+    int deck_runs, deck_fast_runs;
+    double deck_fast_m_sum;
+    float deck_max_kmh;
     int rear_end, before_s;
     double min_gap_sum;
     float max_decel;
@@ -164,6 +180,12 @@ static void add(struct totals *t, const struct result *r)
         if (r->zone_type == QS_SEG_OVERPASS) t->overpass++;
         if (r->zone_type == QS_SEG_TUNNEL)   t->tunnel++;
         if (r->zone_type == QS_SEG_JUNCTION) t->junction++;
+    }
+    if (r->deck_shake) {
+        t->deck_runs++;
+        t->deck_fast_m_sum += r->deck_fast_m;
+        t->deck_fast_runs += r->deck_max_kmh > 20.5f;
+        if (r->deck_max_kmh > t->deck_max_kmh) t->deck_max_kmh = r->deck_max_kmh;
     }
     t->rear_end += r->rear_end;
     t->before_s += r->stopped_before_s;
@@ -320,7 +342,7 @@ int main(int argc, char **argv)
     FILE *csv = csv_path ? fopen(csv_path, "w") : NULL;
     if (csv_path && !csv) { perror(csv_path); return 1; }
     if (csv) fprintf(csv, "run,policy,start_m,kmh,gap_s,blind,eta_ms,roadside,stopped,stop_m,"
-                          "zone,rear_end,min_gap_m,stopped_before_s,max_decel,plan\n");
+                          "zone,rear_end,min_gap_m,stopped_before_s,max_decel,plan,deck_fast_m,deck_max_kmh\n");
 
     static const char *pol_name[QS_POL_COUNT] = { "stop-in-lane", "pull-over", "QuakeStop" };
     static const char *zone_name[QS_SEG_COUNT] = { "road", "bridge", "tunnel", "overpass", "junction" };
@@ -357,10 +379,11 @@ int main(int argc, char **argv)
             add(&gtot[g][p], &r);
             if (p == QS_POL_QUAKESTOP && g == G_BRIDGE && r.zone_type < 0) drove_off++;
             if (csv)
-                fprintf(csv, "%d,%s,%.1f,%.1f,%.2f,%d,%u,%d,%d,%.1f,%s,%d,%.2f,%d,%.2f,%s\n",
+                fprintf(csv, "%d,%s,%.1f,%.1f,%.2f,%d,%u,%d,%d,%.1f,%s,%d,%.2f,%d,%.2f,%s,%.1f,%.1f\n",
                         i, pol_name[p], sc.pos_m, sc.kmh, sc.gap_s, sc.blind, sc.eta_ms, sc.roadside,
                         r.stopped, r.stop_pos, r.zone_type >= 0 ? zone_name[r.zone_type] : "allowed",
-                        r.rear_end, r.min_gap, r.stopped_before_s, r.max_decel, qs_plan_name(r.plan));
+                        r.rear_end, r.min_gap, r.stopped_before_s, r.max_decel, qs_plan_name(r.plan),
+                        r.deck_fast_m, r.deck_max_kmh);
             if (verbose && p == QS_POL_QUAKESTOP && r.zone_type >= 0)
                 printf("  run %d: QuakeStop stopped in %s zone at %.0f m (start %.0f m, %.0f km/h, eta %u ms, plan %s)\n",
                        i, zone_name[r.zone_type], r.stop_pos, sc.pos_m, sc.kmh, sc.eta_ms, qs_plan_name(r.plan));
@@ -394,9 +417,18 @@ int main(int argc, char **argv)
                pct(gtot[gi][2].bad_place, nr));
     }
     if (gtot[G_BRIDGE][0].runs)
-        printf("On a bridge, QuakeStop drove off and stopped clear in %d of %d runs (R3); the rest\n"
-               "had too little time or felt shaking, so it crawled and stopped in lane as the rule says.\n",
+        printf("On a bridge, QuakeStop drove off and stopped clear in %d of %d runs.\n",
                drove_off, gtot[G_BRIDGE][0].runs);
+    printf("\nOn a bridge deck while it shook (R8b, rule %s):\n", QS_BRIDGE_SHAKE_SLOW ? "on" : "off = plain R8");
+    printf("%-14s %6s %16s %18s %16s\n", "policy", "runs", ">20 km/h 10 s in", "avg m >20 km/h", "fastest 10 s in");
+    for (int p = 0; p < QS_POL_COUNT; p++) {
+        struct totals *t = &tot[p];
+        printf("%-14s %6d %15.1f%% %17.0f %13.0f km/h\n", pol_name[p], t->deck_runs,
+               pct(t->deck_fast_runs, t->deck_runs),
+               t->deck_runs ? t->deck_fast_m_sum / t->deck_runs : 0.0, t->deck_max_kmh);
+    }
+    printf("(a car on a shaking deck must be able to stop before a gap at a joint: ~8 m at 20 km/h,\n"
+           " ~69 m at 60 km/h with 2 m/s^2 braking; QuakeStop must also never stop on the deck)\n");
     printf("simulated %d runs (%.1f hours of driving) in %.2f s: %.0f runs/s, %.0fx faster than real time\n",
            n * QS_POL_COUNT, sim_s_total / 3600.0, secs, n * QS_POL_COUNT / secs,
            secs > 0 ? sim_s_total / secs : 0.0);

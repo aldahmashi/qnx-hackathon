@@ -6,6 +6,11 @@
  * no-stop zones around bridges, overpasses, tunnels and junctions, the
  * bridge drive-off rule and the tunnel exit rule. R8 (QS_KEEP_SPEED_IN_ZONES):
  * inside a no-stop zone the car keeps its speed and stops only after the zone.
+ * R8b: on a bridge deck once strong shaking has been felt, the car does not keep
+ * its speed: it slows gently to 20 km/h (never brakes hard, never stops on the
+ * deck) and rolls off, because bridges fail at joints and seats, leaving gaps
+ * and steps a car must be able to stop before (USGS: "stop, but carefully";
+ * "DO NOT stop on or under a bridge"; watch for bumps at bridge approaches).
  */
 #include <math.h>
 #include <string.h>
@@ -177,6 +182,30 @@ static double zone_exit(const struct qs_route *r, double pos)
 {
     if (!r || !qs_route_no_stop(r, pos)) return -1.0;
     return qs_route_first_free(r, pos);
+}
+
+/* R8b: strong shaking felt now or in the last 10 s, and the car is on a bridge
+ * deck or will reach one before gentle braking could bring it down to 20 km/h
+ * (so it arrives on the deck slow, not at the speed it had in the approach). */
+static int on_shaking_bridge(const struct qs_core *c, const struct qs_car *car, uint64_t now)
+{
+    if (!QS_BRIDGE_SHAKE_SLOW || !c->route || c->policy != QS_POL_QUAKESTOP) return 0;
+    const struct qs_segment *g = qs_route_segment_at(c->route, car->pos_m);
+    if (!g || g->type != QS_SEG_BRIDGE) {
+        const struct qs_segment *nx = qs_route_next_structure(c->route, car->pos_m);
+        double v = car->speed_mps, vb = QS_BRIDGE_SHAKE_MPS;
+        double reach = v > vb ? (v * v - vb * vb) / (2.0 * QS_DECEL_GENTLE) : 0.0;
+        if (!nx || nx->type != QS_SEG_BRIDGE || nx->start_m - car->pos_m > reach + 5.0) return 0;
+    }
+    return c->own_strong_now ||
+           (c->last_strong_shake_ms && now - c->last_strong_shake_ms < HOLD_CALM_MS);
+}
+
+/* R8 speed inside a no-stop zone: keep it, except on a shaking bridge (R8b). */
+static float zone_speed(const struct qs_core *c, const struct qs_car *car, uint64_t now)
+{
+    return on_shaking_bridge(c, car, now) ? fminf(car->speed_mps, QS_BRIDGE_SHAKE_MPS)
+                                          : car->speed_mps;
 }
 #endif
 
@@ -364,7 +393,7 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
         cmd.max_decel_mps2 = QS_DECEL_GENTLE;
 #if QS_KEEP_SPEED_IN_ZONES
         if (c->policy == QS_POL_QUAKESTOP && zone_exit(c->route, car->pos_m) >= 0) {   /* R8 */
-            cmd.target_speed_mps = car->speed_mps;
+            cmd.target_speed_mps = zone_speed(c, car, now);                          /* R8b */
             break;
         }
 #endif
@@ -408,7 +437,7 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
 #if QS_KEEP_SPEED_IN_ZONES
         if (c->policy == QS_POL_QUAKESTOP && zone_exit(c->route, car->pos_m) >= 0 &&
             car->speed_mps > 0.1f) {                                          /* R8 */
-            cmd.target_speed_mps = fmaxf(car->speed_mps, QS_CRAWL_MPS);
+            cmd.target_speed_mps = fmaxf(zone_speed(c, car, now), QS_CRAWL_MPS);   /* R8b */
             cmd.max_decel_mps2 = QS_DECEL_GENTLE;
             break;
         }
@@ -426,6 +455,9 @@ struct qs_cmd qs_core_tick(struct qs_core *c, const struct qs_car *car, uint64_t
                 float cap = c->plan == QS_PLAN_DRIVE_OFF_BRIDGE ? car->speed_mps
                           : c->plan == QS_PLAN_TUNNEL_EXIT     ? QS_TUNNEL_MPS
                                                                : QS_WARN_SPEED_MPS;
+#if QS_KEEP_SPEED_IN_ZONES
+                if (on_shaking_bridge(c, car, now)) cap = fminf(cap, QS_BRIDGE_SHAKE_MPS);   /* R8b */
+#endif
                 cmd.target_speed_mps = fminf(car->speed_mps, cap);
                 /* R4/R5 require moving on: keep at least a crawl while still rolling */
                 if ((c->plan == QS_PLAN_TUNNEL_EXIT || c->plan == QS_PLAN_PASS_OVERPASS) &&

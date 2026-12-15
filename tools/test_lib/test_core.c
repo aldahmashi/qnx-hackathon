@@ -333,7 +333,7 @@ static void test_s4_long_bridge_crawl(void)
     CHECK(vmin >= v0 - 0.2f, "slowed down on the bridge (%.1f km/h)", vmin * 3.6f);
     CHECK(!r.v.rear_end, "rear-end collision");
 
-    printf("S4b: driving off a bridge, then shaking starts -> keep going, stop after the bridge (R8)\n");
+    printf("S4b: driving off a bridge, then shaking starts -> slow gently to 20 km/h, roll off, stop after (R8b)\n");
     struct run q; road_with(&q, 5000, 50);
     qs_route_add_segment(&q.route, 500, 900, QS_SEG_BRIDGE);
     setup_at(&q, QS_POL_QUAKESTOP, 60, 2.0f, 700);
@@ -342,10 +342,44 @@ static void test_s4_long_bridge_crawl(void)
     struct qs_msg_shake s = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU, .level = 2,
                               .peak_g = 0.3f, .t_ms = q.now };
     qs_core_on_shake(&q.core, &s, q.now);
-    run_through_zone(&q, 60, 900 + QS_FALL_ZONE_M);
+    float vlast = 0, vprev = q.v.car.speed_mps, maxdec = 0;
+    for (int i = 0; i < 6000 && q.core.dec.state != QS_ST_HOLD; i++) {
+        tick(&q, 1);
+        float d = (vprev - q.v.car.speed_mps) / (QS_TICK_MS / 1000.0f);
+        if (q.v.car.speed_mps > 0.5f && d > maxdec) maxdec = d;
+        vprev = q.v.car.speed_mps;
+        if (q.v.car.pos_m > 880 && q.v.car.pos_m < 900) vlast = q.v.car.speed_mps;  /* last 20 m of deck */
+    }
     report("QuakeStop", &q);
+    printf("    speed on the last 20 m of the deck %.1f km/h, max braking %.2f m/s^2\n", vlast * 3.6f, maxdec);
     CHECK(q.core.plan == QS_PLAN_DRIVE_OFF_BRIDGE, "plan '%s', want drive off", qs_plan_name(q.core.plan));
     CHECK(q.v.car.pos_m >= 900 + QS_FALL_ZONE_M, "stopped at %.1f m, on the bridge", q.v.car.pos_m);
+    CHECK(vlast > 0.5f && vlast <= QS_BRIDGE_SHAKE_MPS + 0.2f, "deck speed %.1f km/h, want <= 20 and moving", vlast * 3.6f);
+    CHECK(maxdec <= QS_DECEL_GENTLE + 0.1f, "braked hard (%.2f m/s^2)", maxdec);
+
+    printf("S4c: on a long bridge when shaking starts (no warning) -> 20 km/h, never stop on the deck (R8b)\n");
+    struct run w; road_with(&w, 5000, 50);
+    qs_route_add_segment(&w.route, 500, 2500, QS_SEG_BRIDGE);
+    setup_at(&w, QS_POL_QUAKESTOP, 80, 2.0f, 800);
+    float vmin_deck = 1e9f, vmax_late = 0;
+    for (int i = 0; i < 60000 && w.core.dec.state != QS_ST_HOLD; i++) {
+        if (i % 20 == 0) {                       /* sensord-like 200 ms reports */
+            struct qs_msg_shake sh = { .type = QS_MSG_SHAKE, .source = QS_SRC_OWN_IMU,
+                                       .level = (uint16_t)(i < 2000 ? 2 : 0),  /* 20 s of shaking */
+                                       .peak_g = i < 2000 ? 0.3f : 0.005f, .t_ms = w.now };
+            qs_core_on_shake(&w.core, &sh, w.now);
+        }
+        tick(&w, 1);
+        if (w.v.car.pos_m < 2500) {
+            if (w.v.car.speed_mps < vmin_deck) vmin_deck = w.v.car.speed_mps;
+            if (i > 1500 && w.v.car.speed_mps > vmax_late) vmax_late = w.v.car.speed_mps;
+        }
+    }
+    report("QuakeStop", &w);
+    printf("    on the deck: slowest %.1f km/h, fastest after 15 s %.1f km/h\n", vmin_deck * 3.6f, vmax_late * 3.6f);
+    CHECK(w.v.car.pos_m >= 2500 + QS_FALL_ZONE_M, "stopped at %.1f m, on the bridge", w.v.car.pos_m);
+    CHECK(vmin_deck > 0.5f, "stopped on the deck");
+    CHECK(vmax_late <= QS_BRIDGE_SHAKE_MPS + 0.2f, "kept %.1f km/h on a shaking bridge", vmax_late * 3.6f);
 }
 
 static void test_s9_junction_keep_speed(void)
