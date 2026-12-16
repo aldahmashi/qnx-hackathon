@@ -3,7 +3,7 @@
 > A real-time safety layer for self-driving cars: when an earthquake warning arrives, it slows the car without causing a crash from behind, and stops it **away from bridges, tunnels, overpasses and junctions**. Runs on QNX 8.0.
 > *QNX Global Hackathon 2026, category: Automotive & Mobility*
 
-**Demo video:** _link_ · **Devpost:** _link_
+**Demo video:** _[link](https://www.youtube.com/watch?v=jLPyzy1cMRU)_ · **Devpost:** _link_
 
 ---
 
